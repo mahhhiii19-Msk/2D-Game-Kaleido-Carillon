@@ -443,8 +443,88 @@ function createSymmetryShards(count) {
   return list;
 }
 
-// --- 3e. Moving Track Obstacles State (Phase 8) -----------------------------
-function createObstacles() {
+// --- 3e. Moving Track Obstacles State (Phase 8 & 14) ------------------------
+function createObstacles(levelNum = 1) {
+  const cfg = LEVEL_CONFIGS[levelNum] || LEVEL_CONFIGS[1];
+
+  if (cfg.dualLane) {
+    return [
+      // Inner Lane (lane 0): Counter-clockwise Shard Sentinels
+      {
+        type: "orbiter",
+        lane: 0,
+        angle: Math.PI * 0.2,
+        angularSpeed: -0.45,
+        orbitRadius: dualLaneState.innerLaneRadius,
+        radius: 12,
+        x: 0,
+        y: 0,
+        hitFlash: 0,
+      },
+      {
+        type: "orbiter",
+        lane: 0,
+        angle: Math.PI * 1.2,
+        angularSpeed: -0.45,
+        orbitRadius: dualLaneState.innerLaneRadius,
+        radius: 12,
+        x: 0,
+        y: 0,
+        hitFlash: 0,
+      },
+      // Inner Lane (lane 0): Gentle Harmonic Pulse Sweeper (clear of Inner Target at PI)
+      {
+        type: "pulse",
+        lane: 0,
+        baseAngle: Math.PI * 0.52,
+        angle: Math.PI * 0.52,
+        orbitRadius: dualLaneState.innerLaneRadius,
+        radius: 12,
+        phase: 0.5,
+        x: 0,
+        y: 0,
+        hitFlash: 0,
+      },
+      // Outer Lane (lane 1): Radial Pendulums confined to Outer Lane
+      {
+        type: "pendulum",
+        lane: 1,
+        baseAngle: -Math.PI * 0.18,
+        angle: -Math.PI * 0.18,
+        orbitRadius: dualLaneState.outerLaneRadius,
+        radius: 12,
+        phase: 0,
+        x: 0,
+        y: 0,
+        hitFlash: 0,
+      },
+      {
+        type: "pendulum",
+        lane: 1,
+        baseAngle: Math.PI * 0.82,
+        angle: Math.PI * 0.82,
+        orbitRadius: dualLaneState.outerLaneRadius,
+        radius: 12,
+        phase: Math.PI,
+        x: 0,
+        y: 0,
+        hitFlash: 0,
+      },
+      // Outer Lane (lane 1): Clockwise Drifter (distinct pattern from Inner Lane)
+      {
+        type: "orbiter",
+        lane: 1,
+        angle: Math.PI * 1.5,
+        angularSpeed: 0.36,
+        orbitRadius: dualLaneState.outerLaneRadius,
+        radius: 12,
+        x: 0,
+        y: 0,
+        hitFlash: 0,
+      },
+    ];
+  }
+
   return [
     // Type 1: Arcane Bell Pendulums (radial sweep on right and left sides)
     {
@@ -687,7 +767,7 @@ function startLevel(levelNum, initialStatus = "playing", resetScore = false) {
   symmetryAxes.deltaDeg = 18;
   symmetryAxes.isMisaligned = true;
 
-  obstacles = createObstacles();
+  obstacles = createObstacles(levelNum);
   updateObstacles(0);
 
   acousticGate.state = "LOCKED";
@@ -1042,13 +1122,27 @@ function updateObstacles(deltaTime) {
     }
 
     if (obs.type === "pendulum") {
-      obs.orbitRadius = TRACK_MID_RADIUS + Math.sin(t * 2.0 + obs.phase) * 40;
+      if (cfg.dualLane) {
+        const laneCenter = obs.lane === 0
+          ? dualLaneState.innerLaneRadius
+          : dualLaneState.outerLaneRadius;
+        obs.orbitRadius = laneCenter + Math.sin(t * 2.0 + obs.phase) * 14;
+      } else {
+        obs.orbitRadius = TRACK_MID_RADIUS + Math.sin(t * 2.0 + obs.phase) * 40;
+      }
       obs.angle = obs.baseAngle;
     } else if (obs.type === "orbiter") {
       obs.angle += obs.angularSpeed * speedMult * deltaTime;
     } else if (obs.type === "pulse") {
-      obs.angle = obs.baseAngle + Math.sin(t * 0.9 + obs.phase) * 0.42;
-      obs.orbitRadius = TRACK_MID_RADIUS + Math.cos(t * 1.8 + obs.phase) * 32;
+      obs.angle = obs.baseAngle + Math.sin(t * 0.9 + obs.phase) * 0.35;
+      if (cfg.dualLane) {
+        const laneCenter = obs.lane === 0
+          ? dualLaneState.innerLaneRadius
+          : dualLaneState.outerLaneRadius;
+        obs.orbitRadius = laneCenter + Math.cos(t * 1.8 + obs.phase) * 10;
+      } else {
+        obs.orbitRadius = TRACK_MID_RADIUS + Math.cos(t * 1.8 + obs.phase) * 32;
+      }
     }
 
     obs.x = CENTER_X + Math.cos(obs.angle) * obs.orbitRadius;
@@ -1063,7 +1157,14 @@ function updateObstacles(deltaTime) {
 function checkObstacleCollisions() {
   if (player.invulnTimer > 0) return;
 
+  const isDual = Boolean(LEVEL_CONFIGS[gameState.level]?.dualLane);
+
   for (const obs of obstacles) {
+    // In Level 3 dual-lane mode, collide independently per lane
+    if (isDual && typeof obs.lane === "number" && obs.lane !== dualLaneState.activeLane) {
+      continue;
+    }
+
     const dx = player.x - obs.x;
     const dy = player.y - obs.y;
     const dist = Math.hypot(dx, dy);
@@ -1084,7 +1185,12 @@ function checkObstacleCollisions() {
       obs.hitFlash = 0.45;
 
       playShardTone(145, true);
-      harmonicState.feedbackText = "Obstacle Hit! Speed Penalty — Recovering!";
+      if (isDual) {
+        const laneName = dualLaneState.activeLane === 0 ? "INNER" : "OUTER";
+        harmonicState.feedbackText = `${laneName} Lane Obstacle Hit! Speed Penalty — Recovering!`;
+      } else {
+        harmonicState.feedbackText = "Obstacle Hit! Speed Penalty — Recovering!";
+      }
       harmonicState.feedbackType = "error";
       harmonicState.feedbackTimer = 1.6;
       break;
@@ -2875,13 +2981,39 @@ function drawFinishLine() {
  * Draws the three visually distinct Phase 8 moving obstacle types.
  */
 function drawObstacles() {
+  const isDual = Boolean(LEVEL_CONFIGS[gameState.level]?.dualLane);
+  const warnPulse = 0.65 + 0.35 * Math.sin(gameState.elapsedTime * 8);
+
   for (const obs of obstacles) {
+    // Clear approaching-obstacle warning indicator in Level 3 active lane
+    if (isDual && obs.lane === dualLaneState.activeLane) {
+      const distToPlayer = Math.hypot(player.x - obs.x, player.y - obs.y);
+      if (distToPlayer < 155) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(obs.x, obs.y, obs.radius + 9 + warnPulse * 4, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 110, 138, ${0.85 * warnPulse})`;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#ff9fb0";
+        ctx.fillText("!", obs.x, obs.y - obs.radius - 13);
+        ctx.restore();
+      }
+    }
+
     ctx.save();
 
     if (obs.type === "pendulum") {
-      // Tether line from track center
-      const anchorX = CENTER_X + Math.cos(obs.baseAngle) * TRACK_MID_RADIUS;
-      const anchorY = CENTER_Y + Math.sin(obs.baseAngle) * TRACK_MID_RADIUS;
+      // Tether line from track or lane center
+      const anchorR = isDual
+        ? (obs.lane === 0 ? dualLaneState.innerLaneRadius : dualLaneState.outerLaneRadius)
+        : TRACK_MID_RADIUS;
+      const anchorX = CENTER_X + Math.cos(obs.baseAngle) * anchorR;
+      const anchorY = CENTER_Y + Math.sin(obs.baseAngle) * anchorR;
       ctx.beginPath();
       ctx.moveTo(anchorX, anchorY);
       ctx.lineTo(obs.x, obs.y);
