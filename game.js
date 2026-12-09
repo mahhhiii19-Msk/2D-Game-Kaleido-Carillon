@@ -64,12 +64,16 @@ const gameState = {
   gameOverReason: "",
 };
 
-// --- 3a. Acoustic Gate & Finish Line State (Phase 5) ------------------------
+// --- 3a. Acoustic Gate & Finish Line State (Phase 5 & 9) --------------------
 const acousticGate = {
   x: CENTER_X,
   y: CENTER_Y + TRACK_MID_RADIUS,
+  state: "LOCKED", // "LOCKED" | "CHARGING" | "UNLOCKED" | "OPEN"
   unlocked: false,
-  openProgress: 0, // 0 = locked/closed, 1 = fully open
+  charge: 0,       // Smoothly animated 0..1 charge level
+  targetCharge: 0, // Target charge from musical sequence progress
+  openProgress: 0, // 0 = closed, 1 = fully open
+  surgeFlash: 0,   // Visual surge on PERFECT timing charge
   passed: false,
 };
 
@@ -188,6 +192,71 @@ function playSequenceCompleteChime(noteList) {
     osc.start(start);
     osc.stop(start + 0.38);
   });
+}
+
+/**
+ * Plays original Web Audio sound effects for acoustic gate state changes.
+ */
+function playGateStateSound(newState) {
+  const ac = getAudioContext();
+  if (!ac) return;
+
+  const now = ac.currentTime;
+  if (newState === "CHARGING") {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(392, now);
+    osc.frequency.exponentialRampToValueAtTime(523.25, now + 0.18);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.08, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  } else if (newState === "UNLOCKED") {
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      const start = now + i * 0.05;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.11, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(start);
+      osc.stop(start + 0.48);
+    });
+  } else if (newState === "OPEN") {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(523.25, now);
+    osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.28);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.1, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  } else if (newState === "LOCKED") {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(146.83, now + 0.24);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.09, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
 }
 
 const harmonicState = {
@@ -460,8 +529,12 @@ function restartLevel1() {
   obstacles = createObstacles();
   updateObstacles(0);
 
+  acousticGate.state = "LOCKED";
   acousticGate.unlocked = false;
+  acousticGate.charge = 0;
+  acousticGate.targetCharge = 0;
   acousticGate.openProgress = 0;
+  acousticGate.surgeFlash = 0;
   acousticGate.passed = false;
 
   for (const shard of shards) {
@@ -762,20 +835,41 @@ function checkObstacleCollisions() {
 }
 
 /**
- * Animates the acoustic gate opening once unlocked.
+ * Animates the acoustic gate charge, opening/closing, and state transitions.
  */
 function updateAcousticGate(deltaTime) {
-  if (acousticGate.unlocked && acousticGate.openProgress < 1) {
-    acousticGate.openProgress = Math.min(1, acousticGate.openProgress + deltaTime * 1.4);
+  if (acousticGate.surgeFlash > 0) {
+    acousticGate.surgeFlash = Math.max(0, acousticGate.surgeFlash - deltaTime * 2.0);
+  }
+
+  // Smoothly interpolate visual charge toward targetCharge
+  const chargeDiff = acousticGate.targetCharge - acousticGate.charge;
+  if (Math.abs(chargeDiff) > 0.002) {
+    acousticGate.charge += chargeDiff * Math.min(1, deltaTime * 5.5);
+  } else {
+    acousticGate.charge = acousticGate.targetCharge;
+  }
+
+  if (acousticGate.unlocked) {
+    if (acousticGate.openProgress < 1) {
+      acousticGate.openProgress = Math.min(1, acousticGate.openProgress + deltaTime * 1.4);
+      if (acousticGate.openProgress >= 0.98 && acousticGate.state !== "OPEN") {
+        acousticGate.openProgress = 1;
+        acousticGate.state = "OPEN";
+        playGateStateSound("OPEN");
+      }
+    }
+  } else if (acousticGate.openProgress > 0) {
+    acousticGate.openProgress = Math.max(0, acousticGate.openProgress - deltaTime * 2.0);
   }
 }
 
 /**
- * Checks if the player has passed through the unlocked acoustic gate and
+ * Checks if the player has passed through the open acoustic gate and
  * crossed the top finish line to complete Level 1.
  */
 function checkLevel1Completion() {
-  if (!acousticGate.unlocked) return;
+  if (acousticGate.state !== "OPEN") return;
 
   // Detect passing through the bottom acoustic gate
   if (player.y > CENTER_Y && Math.abs(player.x - CENTER_X) < 28) {
@@ -857,6 +951,11 @@ function activateShard(shardId) {
     for (const s of shards) {
       s.matched = false;
     }
+    if (!acousticGate.unlocked && acousticGate.state !== "LOCKED") {
+      acousticGate.state = "LOCKED";
+      acousticGate.targetCharge = 0;
+      playGateStateSound("LOCKED");
+    }
     harmonicState.feedbackText = "MISS! Time the Resonance Meter — Sequence Reset";
     harmonicState.feedbackType = "error";
     harmonicState.feedbackTimer = 1.8;
@@ -887,7 +986,11 @@ function activateShard(shardId) {
       playSequenceCompleteChime(harmonicState.noteSequence);
       if (!acousticGate.unlocked) {
         acousticGate.unlocked = true;
-        harmonicState.feedbackText = `${timing}! Musical Sequence Complete — Gate Unlocked!`;
+        acousticGate.targetCharge = 1;
+        acousticGate.state = "UNLOCKED";
+        acousticGate.surgeFlash = timing === "PERFECT" ? 1 : 0.6;
+        playGateStateSound("UNLOCKED");
+        harmonicState.feedbackText = `${timing}! Gate UNLOCKED & Opening!`;
       } else {
         harmonicState.feedbackText = `${timing}! Harmony Complete! +${300 + timingBonus} Resonance`;
       }
@@ -895,7 +998,16 @@ function activateShard(shardId) {
       harmonicState.feedbackTimer = 2.6;
       generateHarmonicSequence();
     } else {
-      harmonicState.feedbackText = `${timing}! Note ${shard.note} (#${shard.id}) (${harmonicState.progress}/3)`;
+      if (!acousticGate.unlocked) {
+        const prevState = acousticGate.state;
+        acousticGate.state = "CHARGING";
+        acousticGate.targetCharge = harmonicState.progress / harmonicState.noteSequence.length;
+        acousticGate.surgeFlash = timing === "PERFECT" ? 1 : 0.4;
+        if (prevState !== "CHARGING") {
+          playGateStateSound("CHARGING");
+        }
+      }
+      harmonicState.feedbackText = `${timing}! Note ${shard.note} (#${shard.id}) — Gate Charging (${harmonicState.progress}/3)`;
       harmonicState.feedbackType = "success";
       harmonicState.feedbackTimer = 1.6;
     }
@@ -914,6 +1026,11 @@ function activateShard(shardId) {
     harmonicState.progress = 0;
     for (const s of shards) {
       s.matched = false;
+    }
+    if (!acousticGate.unlocked && acousticGate.state !== "LOCKED") {
+      acousticGate.state = "LOCKED";
+      acousticGate.targetCharge = 0;
+      playGateStateSound("LOCKED");
     }
     gameState.lives = Math.max(0, gameState.lives - 1);
     if (gameState.lives <= 0) {
@@ -1015,8 +1132,8 @@ function constrainPlayerToTrack() {
     player.hitFlash = 0.18;
   }
 
-  // Block passage through the locked acoustic gate at the bottom of the track
-  if (!acousticGate.unlocked && player.y > CENTER_Y) {
+  // Block passage through the acoustic gate until it is fully OPEN
+  if (acousticGate.state !== "OPEN" && player.y > CENTER_Y) {
     const gateHalfWidth = player.radius + 10;
     if (Math.abs(player.x - CENTER_X) < gateHalfWidth) {
       player.x = player.x >= CENTER_X
@@ -1542,6 +1659,11 @@ function drawPlayerCar() {
   ctx.translate(player.x, player.y);
   ctx.rotate(player.angle);
 
+  // Subtle recovery shimmer after hitting an obstacle
+  if (player.invulnTimer > 0) {
+    ctx.globalAlpha = 0.55 + 0.45 * Math.sin(gameState.elapsedTime * 20);
+  }
+
   // Subtle boundary-hit flash aura
   if (player.hitFlash > 0) {
     ctx.beginPath();
@@ -1645,8 +1767,8 @@ function drawHUD() {
   ctx.font = "bold 16px Georgia, serif";
   ctx.fillText(`Level: ${gameState.level}`, 40, 72);
 
-  // --- Right HUD Panel: Score, Timer, Lives & Speed ---
-  drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 102);
+  // --- Right HUD Panel: Score, Timer, Lives, Speed & Gate Progress ---
+  drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 122);
 
   ctx.font = "bold 17px Georgia, serif";
   ctx.fillStyle = "#eef4fc";
@@ -1666,15 +1788,45 @@ function drawHUD() {
     drawLifeShardPip(LOGICAL_WIDTH - 208 + i * 24, 73);
   }
 
-  // Current vehicle speed & Gate Status
+  // Current vehicle speed & Gate State
   const displaySpeed = Math.round(Math.abs(player.speed));
   ctx.fillStyle = "#8ce8ff";
   ctx.textAlign = "left";
-  ctx.fillText(`Speed: ${displaySpeed}`, LOGICAL_WIDTH - 308, 102);
+  ctx.fillText(`Speed: ${displaySpeed}`, LOGICAL_WIDTH - 308, 100);
 
-  ctx.fillStyle = acousticGate.unlocked ? "#8ce8ff" : "#ff9fb0";
+  const gateColor = acousticGate.state === "OPEN"
+    ? "#8ce8ff"
+    : acousticGate.state === "UNLOCKED"
+    ? "#ffe58f"
+    : acousticGate.state === "CHARGING"
+    ? "#f3cf72"
+    : "#ff9fb0";
+  ctx.fillStyle = gateColor;
   ctx.textAlign = "right";
-  ctx.fillText(acousticGate.unlocked ? "Gate: OPEN" : "Gate: LOCKED", LOGICAL_WIDTH - 42, 102);
+  ctx.fillText(`Gate: ${acousticGate.state}`, LOGICAL_WIDTH - 42, 100);
+
+  // Gate charge progress bar
+  const barX = LOGICAL_WIDTH - 308;
+  const barY = 119;
+  const barW = 266;
+  const barH = 9;
+  ctx.fillStyle = "rgba(22, 18, 42, 0.9)";
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 4);
+  ctx.fill();
+
+  const fillW = Math.max(0, Math.min(1, acousticGate.charge)) * barW;
+  if (fillW > 0) {
+    ctx.fillStyle = acousticGate.state === "OPEN" ? "#8ce8ff" : "#f3cf72";
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, fillW, barH, 4);
+    ctx.fill();
+  }
+  ctx.strokeStyle = "rgba(216, 178, 86, 0.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 4);
+  ctx.stroke();
 
   // --- Bottom-Left HUD Panel: 3-Note Musical Sequence & Progress ---
   drawHudPanel(22, LOGICAL_HEIGHT - 108, 326, 88);
@@ -1921,25 +2073,130 @@ function drawFinishLine() {
 }
 
 /**
- * Draws the Phase 5 Acoustic Gate at the bottom of the track with smooth
- * glowing opening animation once unlocked.
+ * Draws the three visually distinct Phase 8 moving obstacle types.
+ */
+function drawObstacles() {
+  for (const obs of obstacles) {
+    ctx.save();
+
+    if (obs.type === "pendulum") {
+      // Tether line from track center
+      const anchorX = CENTER_X + Math.cos(obs.baseAngle) * TRACK_MID_RADIUS;
+      const anchorY = CENTER_Y + Math.sin(obs.baseAngle) * TRACK_MID_RADIUS;
+      ctx.beginPath();
+      ctx.moveTo(anchorX, anchorY);
+      ctx.lineTo(obs.x, obs.y);
+      ctx.strokeStyle = "rgba(245, 180, 90, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.translate(obs.x, obs.y);
+      ctx.shadowColor = obs.hitFlash > 0 ? "rgba(255, 255, 255, 0.9)" : "rgba(255, 110, 86, 0.75)";
+      ctx.shadowBlur = 14;
+
+      // Ornate crimson-gold pendulum orb
+      ctx.beginPath();
+      ctx.arc(0, 0, obs.radius, 0, Math.PI * 2);
+      ctx.fillStyle = "#8a243b";
+      ctx.fill();
+      ctx.strokeStyle = "#f3cf72";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffae70";
+      ctx.fill();
+    } else if (obs.type === "orbiter") {
+      // Rotating 4-point Discordant Shard Sentinel
+      ctx.translate(obs.x, obs.y);
+      ctx.rotate(gameState.elapsedTime * 2.6);
+      ctx.shadowColor = obs.hitFlash > 0 ? "rgba(255, 255, 255, 0.9)" : "rgba(220, 70, 180, 0.8)";
+      ctx.shadowBlur = 14;
+
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r = i % 2 === 0 ? obs.radius + 2 : obs.radius * 0.48;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "#6e2278";
+      ctx.fill();
+      ctx.strokeStyle = "#ff7ad9";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      // Type 3: Harmonic Resonance Sweeper (spinning dual-ring gear)
+      ctx.translate(obs.x, obs.y);
+      ctx.rotate(-gameState.elapsedTime * 2.2);
+      ctx.shadowColor = obs.hitFlash > 0 ? "rgba(255, 255, 255, 0.9)" : "rgba(180, 120, 255, 0.8)";
+      ctx.shadowBlur = 14;
+
+      ctx.beginPath();
+      ctx.arc(0, 0, obs.radius, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(46, 22, 74, 0.92)";
+      ctx.fill();
+      ctx.strokeStyle = "#c39eff";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Inner rotating diamond
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.lineTo(9, 0);
+      ctx.lineTo(0, 9);
+      ctx.lineTo(-9, 0);
+      ctx.closePath();
+      ctx.fillStyle = "#f5cf70";
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws the Phase 5/9 Acoustic Gate at the bottom of the track with musical
+ * visual effects, 3 charge nodes, and smooth opening/closing animations.
  */
 function drawAcousticGate() {
   const topY = CENTER_Y + TRACK_INNER_RADIUS + 4;
   const bottomY = CENTER_Y + TRACK_OUTER_RADIUS - 4;
   const span = bottomY - topY;
   const halfSpan = span / 2;
+  const midY = (topY + bottomY) / 2;
   const openOffset = acousticGate.openProgress * (halfSpan - 6);
   const pulse = 0.75 + 0.25 * Math.sin(gameState.elapsedTime * 3.5);
+  const isOpenOrUnlocked = acousticGate.state === "UNLOCKED" || acousticGate.state === "OPEN";
 
   ctx.save();
 
+  // Radiating musical wave rings when CHARGING, UNLOCKED, or OPEN
+  if (acousticGate.charge > 0.05 || acousticGate.surgeFlash > 0) {
+    const wavePhase = (gameState.elapsedTime * 1.4) % 1;
+    const waveR = 16 + wavePhase * 34;
+    const waveAlpha = (1 - wavePhase) * (0.45 + acousticGate.surgeFlash * 0.45);
+    ctx.beginPath();
+    ctx.arc(CENTER_X, midY, waveR, 0, Math.PI * 2);
+    ctx.strokeStyle = isOpenOrUnlocked
+      ? `rgba(140, 232, 255, ${waveAlpha})`
+      : `rgba(245, 207, 112, ${waveAlpha})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
   // Left/right gate pillars on inner & outer borders
-  ctx.shadowColor = acousticGate.unlocked
+  ctx.shadowColor = isOpenOrUnlocked
     ? "rgba(130, 232, 255, 0.9)"
+    : acousticGate.state === "CHARGING"
+    ? "rgba(245, 207, 112, 0.95)"
     : "rgba(218, 178, 72, 0.85)";
-  ctx.shadowBlur = 14;
-  ctx.fillStyle = acousticGate.unlocked ? "#8ce8ff" : "#e6c367";
+  ctx.shadowBlur = 14 + acousticGate.surgeFlash * 10;
+  ctx.fillStyle = isOpenOrUnlocked ? "#8ce8ff" : "#e6c367";
   ctx.beginPath();
   ctx.arc(CENTER_X, topY, 6, 0, Math.PI * 2);
   ctx.arc(CENTER_X, bottomY, 6, 0, Math.PI * 2);
@@ -1948,9 +2205,11 @@ function drawAcousticGate() {
   // Parting acoustic energy doors
   const doorHeight = halfSpan - openOffset;
   if (doorHeight > 2) {
-    ctx.strokeStyle = acousticGate.unlocked
+    ctx.strokeStyle = isOpenOrUnlocked
       ? `rgba(140, 232, 255, ${0.85 * (1 - acousticGate.openProgress * 0.6)})`
-      : `rgba(245, 196, 86, ${0.9 * pulse})`;
+      : acousticGate.state === "CHARGING"
+      ? `rgba(248, 214, 112, ${0.95 * pulse})`
+      : `rgba(245, 196, 86, ${0.85 * pulse})`;
     ctx.lineWidth = 6;
 
     // Upper door leaf
@@ -1966,15 +2225,31 @@ function drawAcousticGate() {
     ctx.stroke();
   }
 
-  // Acoustic resonance arc emblem at gate center
-  const midY = (topY + bottomY) / 2;
-  ctx.beginPath();
-  ctx.arc(CENTER_X, midY, 14 + acousticGate.openProgress * 12, 0, Math.PI * 2);
-  ctx.strokeStyle = acousticGate.unlocked
-    ? `rgba(140, 232, 255, ${(1 - acousticGate.openProgress) * 0.85 + 0.15})`
-    : `rgba(255, 118, 142, ${0.75 * pulse})`;
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  // 3 musical charge nodes along the gate
+  for (let i = 0; i < 3; i++) {
+    const threshold = (i + 1) / 3;
+    const lit = acousticGate.charge >= threshold - 0.05;
+    const ny = topY + span * (0.25 + i * 0.25);
+    ctx.beginPath();
+    ctx.arc(CENTER_X, ny, lit ? 4.5 : 3, 0, Math.PI * 2);
+    ctx.fillStyle = lit ? (isOpenOrUnlocked ? "#8ce8ff" : "#ffe58f") : "rgba(40, 32, 64, 0.9)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(245, 215, 130, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // Floating musical notes when unlocked or open
+  if (isOpenOrUnlocked) {
+    ctx.font = "bold 16px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const floatY = Math.sin(gameState.elapsedTime * 3) * 6;
+    ctx.fillStyle = "rgba(140, 232, 255, 0.9)";
+    ctx.fillText("♪", CENTER_X - 22, midY + floatY);
+    ctx.fillStyle = "rgba(245, 207, 112, 0.9)";
+    ctx.fillText("♫", CENTER_X + 22, midY - floatY);
+  }
 
   ctx.restore();
 }
@@ -2084,6 +2359,7 @@ function render() {
   drawRacingTrack();
   drawFinishLine();
   drawAcousticGate();
+  drawObstacles();
   drawSymmetryShards();
   drawCentralCrystal();
   drawPlayerCar();
