@@ -96,6 +96,39 @@ const LEVEL_CONFIGS = {
     trackOuter: "#0e2024",
     trackBorder: "#5ee6d0",
   },
+  3: {
+    name: "SPLIT-SYMMETRY CIRCUIT",
+    subtitle: "Dual-Lane Resonance Track",
+    timeLimit: 90,
+    sequenceLength: 4,
+    timingSpeed: 1.05,
+    obstacleSpeedMultiplier: 1.25,
+    dualLane: true,
+    glassPalette: [
+      "rgba(42, 108, 224, 0.40)",
+      "rgba(196, 46, 118, 0.36)",
+      "rgba(224, 174, 58, 0.34)",
+      "rgba(46, 186, 206, 0.32)",
+    ],
+    bgCenter: "#1a1038",
+    bgMid: "#0d0920",
+    bgEdge: "#040309",
+    trackInner: "#14112c",
+    trackMid: "#221a42",
+    trackOuter: "#12152d",
+    trackBorder: "#f3cf72",
+  },
+};
+
+// --- 3f. Dual-Lane Track Structure (Phase 11) -------------------------------
+const dualLaneState = {
+  activeLane: 1, // 0 = Inner Lane, 1 = Outer Lane
+  innerLaneRadius: (TRACK_INNER_RADIUS + TRACK_MID_RADIUS) / 2,
+  outerLaneRadius: (TRACK_MID_RADIUS + TRACK_OUTER_RADIUS) / 2,
+  dividerRadius: TRACK_MID_RADIUS,
+  laneSwitchTarget: null, // null | 0 | 1
+  innerNodeAngle: -Math.PI / 2,
+  outerNodeAngle: Math.PI / 2,
 };
 
 const gameState = {
@@ -580,11 +613,16 @@ function startLevel(levelNum, initialStatus = "playing", resetScore = false) {
   gameState.gameOverReason = "";
 
   player.x = CENTER_X + 36;
-  player.y = CENTER_Y - TRACK_MID_RADIUS;
+  player.y = cfg.dualLane
+    ? CENTER_Y - dualLaneState.outerLaneRadius
+    : CENTER_Y - TRACK_MID_RADIUS;
   player.angle = 0;
   player.speed = 0;
   player.hitFlash = 0;
   player.invulnTimer = 0;
+
+  dualLaneState.activeLane = 1;
+  dualLaneState.laneSwitchTarget = null;
 
   obstacles = createObstacles();
   updateObstacles(0);
@@ -657,6 +695,8 @@ canvas.addEventListener("click", (e) => {
     if (isPointInButton(pos.x, pos.y, nextLevelButton)) {
       if (gameState.level === 1) {
         startLevel(2, "intro", false);
+      } else if (gameState.level === 2) {
+        startLevel(3, "intro", false);
       } else {
         gameState.status = "level3_ready";
       }
@@ -700,6 +740,8 @@ window.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key.toLowerCase() === "n") {
       if (gameState.level === 1) {
         startLevel(2, "intro", false);
+      } else if (gameState.level === 2) {
+        startLevel(3, "intro", false);
       } else {
         gameState.status = "level3_ready";
       }
@@ -717,6 +759,15 @@ window.addEventListener("keydown", (e) => {
         startLevel(gameState.level, "playing", gameState.level === 1);
       }
     }
+    return;
+  }
+
+  if (
+    LEVEL_CONFIGS[gameState.level]?.dualLane &&
+    (e.key.toLowerCase() === "q" || e.key === "Tab" || e.key === "Shift")
+  ) {
+    if (e.key === "Tab") e.preventDefault();
+    switchLane();
     return;
   }
 
@@ -1221,6 +1272,31 @@ function updatePlayer(deltaTime) {
   player.x += Math.cos(player.angle) * player.speed * deltaTime;
   player.y += Math.sin(player.angle) * player.speed * deltaTime;
 
+  // Smooth lane switching in Level 3 dual-lane track
+  if (LEVEL_CONFIGS[gameState.level]?.dualLane) {
+    const dx = player.x - CENTER_X;
+    const dy = player.y - CENTER_Y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dualLaneState.laneSwitchTarget !== null && dist > 0) {
+      const targetR = dualLaneState.laneSwitchTarget === 0
+        ? dualLaneState.innerLaneRadius
+        : dualLaneState.outerLaneRadius;
+      const diff = targetR - dist;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), 260 * deltaTime);
+      const nextR = dist + step;
+      player.x = CENTER_X + (dx / dist) * nextR;
+      player.y = CENTER_Y + (dy / dist) * nextR;
+
+      if (Math.abs(diff) <= 2) {
+        dualLaneState.activeLane = dualLaneState.laneSwitchTarget;
+        dualLaneState.laneSwitchTarget = null;
+      }
+    } else {
+      dualLaneState.activeLane = dist < dualLaneState.dividerRadius ? 0 : 1;
+    }
+  }
+
   // Keep player within the playable circular track
   constrainPlayerToTrack();
 
@@ -1343,6 +1419,19 @@ function drawParticles() {
 }
 
 /**
+ * Switches the player smoothly between the Inner (0) and Outer (1) lanes
+ * on Level 3's dual-lane track.
+ */
+function switchLane() {
+  const currentTarget =
+    dualLaneState.laneSwitchTarget !== null
+      ? dualLaneState.laneSwitchTarget
+      : dualLaneState.activeLane;
+  dualLaneState.laneSwitchTarget = currentTarget === 0 ? 1 : 0;
+  playGateStateSound("CHARGING");
+}
+
+/**
  * Draws the large circular racing track with glowing borders and symmetrical inlays.
  */
 function drawRacingTrack() {
@@ -1406,15 +1495,90 @@ function drawRacingTrack() {
     ctx.stroke();
   });
 
-  // Dashed center lane guide
-  ctx.save();
-  ctx.setLineDash([20, 16]);
-  ctx.beginPath();
-  ctx.arc(CENTER_X, CENTER_Y, TRACK_MID_RADIUS, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(240, 218, 158, 0.42)";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.restore();
+  // Dual-lane track overlays for Level 3 (SPLIT-SYMMETRY CIRCUIT)
+  if (cfg.dualLane) {
+    // Inner lane tint
+    ctx.beginPath();
+    ctx.arc(CENTER_X, CENTER_Y, dualLaneState.dividerRadius - 3, 0, Math.PI * 2);
+    ctx.arc(CENTER_X, CENTER_Y, TRACK_INNER_RADIUS + 2, 0, Math.PI * 2, true);
+    ctx.closePath();
+    ctx.fillStyle = dualLaneState.activeLane === 0
+      ? "rgba(48, 178, 232, 0.16)"
+      : "rgba(32, 118, 178, 0.08)";
+    ctx.fill();
+
+    // Outer lane tint
+    ctx.beginPath();
+    ctx.arc(CENTER_X, CENTER_Y, TRACK_OUTER_RADIUS - 2, 0, Math.PI * 2);
+    ctx.arc(CENTER_X, CENTER_Y, dualLaneState.dividerRadius + 3, 0, Math.PI * 2, true);
+    ctx.closePath();
+    ctx.fillStyle = dualLaneState.activeLane === 1
+      ? "rgba(218, 166, 62, 0.14)"
+      : "rgba(148, 62, 188, 0.08)";
+    ctx.fill();
+
+    // Stained-glass symmetry bridges connecting both lanes (8-fold radial links)
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8 - Math.PI / 2;
+      const x1 = CENTER_X + Math.cos(a) * (TRACK_INNER_RADIUS + 6);
+      const y1 = CENTER_Y + Math.sin(a) * (TRACK_INNER_RADIUS + 6);
+      const x2 = CENTER_X + Math.cos(a) * (TRACK_OUTER_RADIUS - 6);
+      const y2 = CENTER_Y + Math.sin(a) * (TRACK_OUTER_RADIUS - 6);
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = "rgba(243, 207, 114, 0.24)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Glowing central stained-glass lane divider
+    ctx.save();
+    ctx.shadowColor = "rgba(243, 207, 114, 0.75)";
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(CENTER_X, CENTER_Y, dualLaneState.dividerRadius, 0, Math.PI * 2);
+    ctx.strokeStyle = "#f3cf72";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+
+    // Clockwise direction chevrons along both lanes
+    const chevronCount = 8;
+    for (let i = 0; i < chevronCount; i++) {
+      const a = (i * Math.PI * 2) / chevronCount + 0.2;
+      [
+        { r: dualLaneState.innerLaneRadius, color: "rgba(140, 232, 255, 0.55)" },
+        { r: dualLaneState.outerLaneRadius, color: "rgba(245, 207, 112, 0.55)" },
+      ].forEach((lane) => {
+        const cx = CENTER_X + Math.cos(a) * lane.r;
+        const cy = CENTER_Y + Math.sin(a) * lane.r;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(a + Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(-4, -5);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-4, 5);
+        ctx.closePath();
+        ctx.fillStyle = lane.color;
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+  } else {
+    // Dashed center lane guide for single-lane levels
+    ctx.save();
+    ctx.setLineDash([20, 16]);
+    ctx.beginPath();
+    ctx.arc(CENTER_X, CENTER_Y, TRACK_MID_RADIUS, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(240, 218, 158, 0.42)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Glowing outer track border
   ctx.save();
@@ -1892,10 +2056,10 @@ function drawHUD() {
   ctx.fillText(gameState.title, 40, 44);
 
   ctx.fillStyle = "#8ce8ff";
-  ctx.font = "bold 15px Georgia, serif";
+  ctx.font = "bold 14px Georgia, serif";
   const levelCfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
-  const levelLabel = gameState.level === 2
-    ? `Level: 2 — ${levelCfg.name}`
+  const levelLabel = gameState.level >= 2
+    ? `Level: ${gameState.level} — ${levelCfg.name}`
     : `Level: ${gameState.level}`;
   ctx.fillText(levelLabel, 40, 72);
 
@@ -1924,7 +2088,10 @@ function drawHUD() {
   const displaySpeed = Math.round(Math.abs(player.speed));
   ctx.fillStyle = "#8ce8ff";
   ctx.textAlign = "left";
-  ctx.fillText(`Speed: ${displaySpeed}`, LOGICAL_WIDTH - 308, 100);
+  const speedText = levelCfg.dualLane
+    ? `Speed: ${displaySpeed}  |  ${dualLaneState.activeLane === 0 ? "INNER" : "OUTER"}`
+    : `Speed: ${displaySpeed}`;
+  ctx.fillText(speedText, LOGICAL_WIDTH - 308, 100);
 
   const gateColor = acousticGate.state === "OPEN"
     ? "#8ce8ff"
@@ -2435,19 +2602,18 @@ function drawEndScreen() {
     ctx.fillStyle = "#5ee6d0";
     ctx.fillText(`ENTERING LEVEL ${gameState.level}`, CENTER_X, cardY + 46);
 
-    ctx.font = "bold 32px Georgia, serif";
+    ctx.font = "bold 30px Georgia, serif";
     ctx.fillStyle = "#f7e2a4";
     ctx.fillText(cfg.name, CENTER_X, cardY + 88);
 
-    ctx.font = "17px Georgia, serif";
+    ctx.font = "16px Georgia, serif";
     ctx.fillStyle = "#d8f8f2";
-    ctx.fillText(
-      `${cfg.sequenceLength}-Note Sequence  •  Brisker Timing  •  Faster Obstacles`,
-      CENTER_X,
-      cardY + 134
-    );
+    const introLine = cfg.dualLane
+      ? "Dual-Lane Circuit  •  Press Q / Tab / Shift to Switch Lanes"
+      : `${cfg.sequenceLength}-Note Sequence  •  Brisker Timing  •  Faster Obstacles`;
+    ctx.fillText(introLine, CENTER_X, cardY + 134);
 
-    drawModalButton(restartButton, "Start Level 2", "#5ee6d0");
+    drawModalButton(restartButton, `Start Level ${gameState.level}`, "#5ee6d0");
 
     ctx.font = "13px Georgia, serif";
     ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
@@ -2516,7 +2682,11 @@ function drawEndScreen() {
   if (isWin) {
     drawModalButton(
       nextLevelButton,
-      gameState.level === 1 ? "Next Level (Level 2)" : "Next Level (Prepare Level 3)",
+      gameState.level === 1
+        ? "Next Level (Level 2)"
+        : gameState.level === 2
+        ? "Next Level (Level 3)"
+        : "Continue",
       "#f3cf72"
     );
     drawModalButton(restartButton, `Restart Level ${gameState.level}`, "#8ce8ff");
