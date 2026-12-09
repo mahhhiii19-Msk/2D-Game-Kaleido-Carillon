@@ -199,6 +199,42 @@ const harmonicState = {
   feedbackTimer: 0,
 };
 
+// --- 3d. Resonance Timing Meter State (Phase 7) -----------------------------
+const timingMeter = {
+  cursor: 0.5,        // Normalized 0..1 position
+  direction: 1,       // +1 or -1 bounce
+  speed: 0.85,        // Fair, beginner-friendly sweep speed
+  perfectHalfWidth: 0.08, // [0.42, 0.58] -> PERFECT
+  goodHalfWidth: 0.22,    // [0.28, 0.72] -> GOOD
+  lastRating: "",         // "PERFECT" | "GOOD" | "MISS"
+  ratingTimer: 0,
+};
+
+function updateTimingMeter(deltaTime) {
+  timingMeter.cursor += timingMeter.direction * timingMeter.speed * deltaTime;
+  if (timingMeter.cursor >= 1) {
+    timingMeter.cursor = 1;
+    timingMeter.direction = -1;
+  } else if (timingMeter.cursor <= 0) {
+    timingMeter.cursor = 0;
+    timingMeter.direction = 1;
+  }
+
+  if (timingMeter.ratingTimer > 0) {
+    timingMeter.ratingTimer = Math.max(0, timingMeter.ratingTimer - deltaTime);
+    if (timingMeter.ratingTimer === 0) {
+      timingMeter.lastRating = "";
+    }
+  }
+}
+
+function evaluateTiming() {
+  const dist = Math.abs(timingMeter.cursor - 0.5);
+  if (dist <= timingMeter.perfectHalfWidth) return "PERFECT";
+  if (dist <= timingMeter.goodHalfWidth) return "GOOD";
+  return "MISS";
+}
+
 function createSymmetryShards(count) {
   const list = [];
   for (let i = 0; i < count; i++) {
@@ -353,6 +389,10 @@ function restartLevel1() {
   }
 
   noteRipples.length = 0;
+  timingMeter.cursor = 0.5;
+  timingMeter.direction = 1;
+  timingMeter.lastRating = "";
+  timingMeter.ratingTimer = 0;
   harmonicState.feedbackText = "Play the 3-note sequence (Click or 1-8)";
   harmonicState.feedbackType = "info";
   harmonicState.feedbackTimer = 0;
@@ -570,6 +610,7 @@ function update(deltaTime) {
 
   updatePlayer(deltaTime);
   updateShards(deltaTime);
+  updateTimingMeter(deltaTime);
   updateAcousticGate(deltaTime);
   checkLevel1Completion();
 }
@@ -643,12 +684,38 @@ function updateShards(deltaTime) {
 }
 
 /**
- * Processes activation of a symmetry shard by matching its musical note
- * against the next required note in the sequence.
+ * Processes activation of a symmetry shard by checking timing and matching its
+ * musical note against the next required note in the sequence.
  */
 function activateShard(shardId) {
   const shard = shards.find((s) => s.id === shardId);
   if (!shard) return;
+
+  const timing = evaluateTiming();
+  timingMeter.lastRating = timing;
+  timingMeter.ratingTimer = 1.25;
+
+  if (timing === "MISS") {
+    shard.errorFlash = 1;
+    playShardTone(shard.frequency, true);
+    noteRipples.push({
+      x: shard.x,
+      y: shard.y,
+      label: "MISS",
+      isError: true,
+      age: 0,
+      duration: 0.8,
+    });
+
+    harmonicState.progress = 0;
+    for (const s of shards) {
+      s.matched = false;
+    }
+    harmonicState.feedbackText = "MISS! Time the Resonance Meter — Sequence Reset";
+    harmonicState.feedbackType = "error";
+    harmonicState.feedbackTimer = 1.8;
+    return;
+  }
 
   const expectedNote = harmonicState.noteSequence[harmonicState.progress];
 
@@ -656,16 +723,17 @@ function activateShard(shardId) {
     shard.activationGlow = 1;
     shard.matched = true;
     harmonicState.progress += 1;
-    gameState.score += 100;
+    const timingBonus = timing === "PERFECT" ? 50 : 0;
+    gameState.score += 100 + timingBonus;
 
     playShardTone(shard.frequency, false);
     noteRipples.push({
       x: shard.x,
       y: shard.y,
-      label: shard.note,
+      label: timing === "PERFECT" ? `${shard.note} ★ PERFECT` : `${shard.note} GOOD`,
       isError: false,
       age: 0,
-      duration: 0.75,
+      duration: 0.85,
     });
 
     if (harmonicState.progress >= harmonicState.noteSequence.length) {
@@ -673,15 +741,15 @@ function activateShard(shardId) {
       playSequenceCompleteChime(harmonicState.noteSequence);
       if (!acousticGate.unlocked) {
         acousticGate.unlocked = true;
-        harmonicState.feedbackText = "Musical Sequence Complete! Acoustic Gate Unlocked!";
+        harmonicState.feedbackText = `${timing}! Musical Sequence Complete — Gate Unlocked!`;
       } else {
-        harmonicState.feedbackText = "Harmony Complete! +300 Resonance";
+        harmonicState.feedbackText = `${timing}! Harmony Complete! +${300 + timingBonus} Resonance`;
       }
       harmonicState.feedbackType = "success";
       harmonicState.feedbackTimer = 2.6;
       generateHarmonicSequence();
     } else {
-      harmonicState.feedbackText = `Note ${shard.note} (#${shard.id}) Correct! (${harmonicState.progress}/3)`;
+      harmonicState.feedbackText = `${timing}! Note ${shard.note} (#${shard.id}) (${harmonicState.progress}/3)`;
       harmonicState.feedbackType = "success";
       harmonicState.feedbackTimer = 1.6;
     }
@@ -1503,6 +1571,9 @@ function drawHUD() {
     ctx.fillText(`${noteName} (#${shardId})`, slotX + 41, slotY + 15);
   }
 
+  // --- Bottom-Right HUD Panel: Resonance Timing Meter (Phase 7) ---
+  drawTimingMeter();
+
   // --- Top-Center Feedback Banner (Success / Incorrect / Hint) ---
   let fbBorder = "rgba(216, 178, 86, 0.45)";
   let fbText = "#dbe8ff";
@@ -1526,6 +1597,89 @@ function drawHUD() {
   ctx.textAlign = "center";
   ctx.fillStyle = fbText;
   ctx.fillText(harmonicState.feedbackText, CENTER_X, 33);
+
+  ctx.restore();
+}
+
+/**
+ * Draws the Phase 7 Resonance Timing Meter in the bottom-right HUD corner.
+ */
+function drawTimingMeter() {
+  const panelX = LOGICAL_WIDTH - 348;
+  const panelY = LOGICAL_HEIGHT - 108;
+  const panelW = 326;
+  const panelH = 88;
+
+  drawHudPanel(panelX, panelY, panelW, panelH);
+
+  ctx.save();
+  ctx.fillStyle = "#f4dfac";
+  ctx.font = "bold 15px Georgia, serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText("RESONANCE TIMING", panelX + 18, panelY + 24);
+
+  // Show PERFECT / GOOD / MISS rating badge
+  if (timingMeter.lastRating) {
+    const ratingAlpha = Math.min(1, timingMeter.ratingTimer * 1.6);
+    ctx.font = "bold 15px Georgia, serif";
+    ctx.textAlign = "right";
+    if (timingMeter.lastRating === "PERFECT") {
+      ctx.fillStyle = `rgba(255, 229, 128, ${ratingAlpha})`;
+    } else if (timingMeter.lastRating === "GOOD") {
+      ctx.fillStyle = `rgba(140, 232, 255, ${ratingAlpha})`;
+    } else {
+      ctx.fillStyle = `rgba(255, 118, 142, ${ratingAlpha})`;
+    }
+    ctx.fillText(timingMeter.lastRating, panelX + panelW - 18, panelY + 24);
+  }
+
+  // Meter bar geometry
+  const barX = panelX + 18;
+  const barY = panelY + 46;
+  const barW = panelW - 36;
+  const barH = 22;
+
+  // Base dark bar
+  ctx.fillStyle = "rgba(18, 14, 34, 0.9)";
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 6);
+  ctx.fill();
+
+  // GOOD target zone (centered)
+  const goodLeft = (0.5 - timingMeter.goodHalfWidth) * barW;
+  const goodWidth = timingMeter.goodHalfWidth * 2 * barW;
+  ctx.fillStyle = "rgba(62, 168, 220, 0.32)";
+  ctx.fillRect(barX + goodLeft, barY + 2, goodWidth, barH - 4);
+
+  // PERFECT sweet-spot zone (centered inside GOOD)
+  const perfLeft = (0.5 - timingMeter.perfectHalfWidth) * barW;
+  const perfWidth = timingMeter.perfectHalfWidth * 2 * barW;
+  ctx.fillStyle = "rgba(245, 207, 112, 0.55)";
+  ctx.fillRect(barX + perfLeft, barY + 2, perfWidth, barH - 4);
+
+  // Outer meter border
+  ctx.strokeStyle = "rgba(216, 178, 86, 0.55)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 6);
+  ctx.stroke();
+
+  // Moving glowing timing indicator needle
+  const needleX = barX + timingMeter.cursor * barW;
+  const inPerfect = Math.abs(timingMeter.cursor - 0.5) <= timingMeter.perfectHalfWidth;
+  const inGood = Math.abs(timingMeter.cursor - 0.5) <= timingMeter.goodHalfWidth;
+
+  ctx.shadowColor = inPerfect
+    ? "rgba(255, 226, 128, 0.95)"
+    : inGood
+    ? "rgba(140, 232, 255, 0.9)"
+    : "rgba(200, 180, 240, 0.7)";
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = inPerfect ? "#ffe896" : inGood ? "#9ef0ff" : "#e6dcff";
+  ctx.beginPath();
+  ctx.roundRect(needleX - 4, barY - 3, 8, barH + 6, 3);
+  ctx.fill();
 
   ctx.restore();
 }
