@@ -62,6 +62,57 @@ const gameState = {
 let lastTimestamp = 0;
 const particles = createParticles(PARTICLE_COUNT);
 
+// --- 3b. Interactive Symmetry Shards & Harmonic Sequence (Phase 4) ----------
+const SHARD_COUNT = 8;
+const SHARD_ORBIT_RADIUS = TRACK_OUTER_RADIUS + 34;
+const SHARD_HIT_RADIUS = 28;
+const SHARD_NOTES = ["C", "D", "E", "F", "G", "A", "B", "C'"];
+
+const shards = createSymmetryShards(SHARD_COUNT);
+const harmonicState = {
+  sequence: [],
+  progress: 0,
+  feedbackText: "Activate the 3-shard sequence (Click or 1-8)",
+  feedbackType: "info", // "info" | "success" | "error"
+  feedbackTimer: 0,
+};
+
+function createSymmetryShards(count) {
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    const angle = (i * Math.PI * 2) / count - Math.PI / 2;
+    list.push({
+      id: i + 1,
+      note: SHARD_NOTES[i % SHARD_NOTES.length],
+      angle,
+      x: CENTER_X + Math.cos(angle) * SHARD_ORBIT_RADIUS,
+      y: CENTER_Y + Math.sin(angle) * SHARD_ORBIT_RADIUS,
+      isCyan: i % 2 === 0,
+      hovered: false,
+      activationGlow: 0,
+      errorFlash: 0,
+      matched: false,
+    });
+  }
+  return list;
+}
+
+function generateHarmonicSequence() {
+  const pool = shards.map((s) => s.id);
+  const seq = [];
+  while (seq.length < 3) {
+    const idx = Math.floor(Math.random() * pool.length);
+    seq.push(pool.splice(idx, 1)[0]);
+  }
+  harmonicState.sequence = seq;
+  harmonicState.progress = 0;
+  for (const s of shards) {
+    s.matched = false;
+  }
+}
+
+generateHarmonicSequence();
+
 // --- 3b. Player Vehicle & Input State (Phase 3) -----------------------------
 const player = {
   x: CENTER_X,
@@ -109,6 +160,68 @@ window.addEventListener("blur", () => {
   keys.down = false;
   keys.left = false;
   keys.right = false;
+});
+
+// --- 3c. Mouse & Keyboard Shard Interaction (Phase 4) -----------------------
+function screenToLogical(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return { x: 0, y: 0 };
+  return {
+    x: ((clientX - rect.left) / rect.width) * LOGICAL_WIDTH,
+    y: ((clientY - rect.top) / rect.height) * LOGICAL_HEIGHT,
+  };
+}
+
+function findShardAtPoint(lx, ly) {
+  for (const shard of shards) {
+    if (Math.hypot(lx - shard.x, ly - shard.y) <= SHARD_HIT_RADIUS) {
+      return shard;
+    }
+  }
+  return null;
+}
+
+function findNearestShardToPlayer() {
+  let nearest = null;
+  let bestDist = Infinity;
+  for (const shard of shards) {
+    const d = Math.hypot(player.x - shard.x, player.y - shard.y);
+    if (d < bestDist) {
+      bestDist = d;
+      nearest = shard;
+    }
+  }
+  return nearest;
+}
+
+canvas.addEventListener("mousemove", (e) => {
+  const pos = screenToLogical(e.clientX, e.clientY);
+  const hit = findShardAtPoint(pos.x, pos.y);
+  for (const shard of shards) {
+    shard.hovered = shard === hit;
+  }
+  canvas.style.cursor = hit ? "pointer" : "default";
+});
+
+canvas.addEventListener("click", (e) => {
+  const pos = screenToLogical(e.clientX, e.clientY);
+  const hit = findShardAtPoint(pos.x, pos.y);
+  if (hit) {
+    activateShard(hit.id);
+  }
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.repeat) return;
+  if (e.key >= "1" && e.key <= "8") {
+    activateShard(Number(e.key));
+  } else if (e.key === " " || e.key.toLowerCase() === "e") {
+    if (e.key === " ") e.preventDefault();
+    const nearest = findNearestShardToPlayer();
+    if (nearest) {
+      activateShard(nearest.id);
+    }
+  }
 });
 
 // Pre-render static stained-glass rose-window once at startup
@@ -254,6 +367,72 @@ function update(deltaTime) {
   gameState.elapsedTime += deltaTime;
   updateParticles(deltaTime);
   updatePlayer(deltaTime);
+  updateShards(deltaTime);
+}
+
+/**
+ * Updates shard bobbing positions, activation glow, error flash, and feedback timer.
+ */
+function updateShards(deltaTime) {
+  for (let i = 0; i < shards.length; i++) {
+    const shard = shards[i];
+    const bob = Math.sin(gameState.elapsedTime * 2.2 + i * 0.8) * 4;
+    shard.x = CENTER_X + Math.cos(shard.angle) * (SHARD_ORBIT_RADIUS + bob);
+    shard.y = CENTER_Y + Math.sin(shard.angle) * (SHARD_ORBIT_RADIUS + bob);
+
+    if (shard.activationGlow > 0) {
+      shard.activationGlow = Math.max(0, shard.activationGlow - deltaTime * 1.4);
+    }
+    if (shard.errorFlash > 0) {
+      shard.errorFlash = Math.max(0, shard.errorFlash - deltaTime * 2.0);
+    }
+  }
+
+  if (harmonicState.feedbackTimer > 0) {
+    harmonicState.feedbackTimer = Math.max(0, harmonicState.feedbackTimer - deltaTime);
+    if (harmonicState.feedbackTimer === 0) {
+      harmonicState.feedbackText = "Activate the 3-shard sequence (Click or 1-8)";
+      harmonicState.feedbackType = "info";
+    }
+  }
+}
+
+/**
+ * Processes activation of a symmetry shard against the 3-shard harmonic sequence.
+ */
+function activateShard(shardId) {
+  const shard = shards.find((s) => s.id === shardId);
+  if (!shard) return;
+
+  const expectedId = harmonicState.sequence[harmonicState.progress];
+
+  if (shardId === expectedId) {
+    shard.activationGlow = 1;
+    shard.matched = true;
+    harmonicState.progress += 1;
+    gameState.score += 100;
+
+    if (harmonicState.progress >= harmonicState.sequence.length) {
+      gameState.score += 200;
+      harmonicState.feedbackText = "Harmony Complete! +300 Resonance";
+      harmonicState.feedbackType = "success";
+      harmonicState.feedbackTimer = 2.2;
+      generateHarmonicSequence();
+    } else {
+      harmonicState.feedbackText = `Shard #${shard.id} (${shard.note}) Activated! (${harmonicState.progress}/3)`;
+      harmonicState.feedbackType = "success";
+      harmonicState.feedbackTimer = 1.6;
+    }
+  } else {
+    shard.errorFlash = 1;
+    harmonicState.progress = 0;
+    for (const s of shards) {
+      s.matched = false;
+    }
+    harmonicState.feedbackText = `Wrong Shard #${shard.id}! Sequence Reset`;
+    harmonicState.feedbackType = "error";
+    harmonicState.feedbackTimer = 1.8;
+  }
 }
 
 /**
@@ -520,29 +699,59 @@ function drawRacingTrack() {
 }
 
 /**
- * Draws glowing symmetry shards arranged symmetrically around the track.
+ * Draws glowing interactive symmetry shards arranged symmetrically around the track.
  */
 function drawSymmetryShards() {
-  const shardCount = 8;
-  const outerShardRadius = TRACK_OUTER_RADIUS + 34;
+  const nextExpectedId = harmonicState.sequence[harmonicState.progress];
 
-  for (let i = 0; i < shardCount; i++) {
-    const angle = (i * Math.PI * 2) / shardCount - Math.PI / 2;
-    const bob = Math.sin(gameState.elapsedTime * 2.2 + i * 0.8) * 4;
-    const sx = CENTER_X + Math.cos(angle) * (outerShardRadius + bob);
-    const sy = CENTER_Y + Math.sin(angle) * (outerShardRadius + bob);
+  for (const shard of shards) {
+    const isNextTarget = shard.id === nextExpectedId;
+    const activeLevel = Math.max(shard.activationGlow, shard.matched ? 0.65 : 0);
 
-    const isCyan = i % 2 === 0;
-    const glowColor = isCyan
+    let glowColor = shard.isCyan
       ? "rgba(110, 228, 255, 0.65)"
       : "rgba(186, 122, 255, 0.65)";
+    let glowBlur = 14;
+
+    if (shard.errorFlash > 0) {
+      glowColor = `rgba(255, 78, 108, ${0.9 * shard.errorFlash})`;
+      glowBlur = 24;
+    } else if (activeLevel > 0) {
+      glowColor = "rgba(250, 218, 112, 0.95)";
+      glowBlur = 24 + activeLevel * 10;
+    } else if (shard.hovered) {
+      glowBlur = 22;
+    }
 
     ctx.save();
-    ctx.translate(sx, sy);
-    ctx.rotate(angle + Math.PI / 2);
+    ctx.translate(shard.x, shard.y);
+
+    // Subtle pulsing ring on the next target shard or hovered shard
+    if (isNextTarget || shard.hovered || activeLevel > 0 || shard.errorFlash > 0) {
+      const ringPulse = 1 + Math.sin(gameState.elapsedTime * 5) * 0.08;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22 * ringPulse, 0, Math.PI * 2);
+      if (shard.errorFlash > 0) {
+        ctx.strokeStyle = `rgba(255, 92, 120, ${0.85 * shard.errorFlash})`;
+      } else if (activeLevel > 0) {
+        ctx.strokeStyle = "rgba(250, 218, 112, 0.9)";
+      } else if (isNextTarget) {
+        ctx.strokeStyle = "rgba(243, 207, 114, 0.65)";
+      } else {
+        ctx.strokeStyle = "rgba(140, 232, 255, 0.65)";
+      }
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Draw crystal facets rotated radially
+    ctx.save();
+    ctx.rotate(shard.angle + Math.PI / 2);
+    const scale = 1 + activeLevel * 0.18 + (shard.hovered ? 0.1 : 0);
+    ctx.scale(scale, scale);
 
     ctx.shadowColor = glowColor;
-    ctx.shadowBlur = 14;
+    ctx.shadowBlur = glowBlur;
 
     // Left crystal facet
     ctx.beginPath();
@@ -550,7 +759,13 @@ function drawSymmetryShards() {
     ctx.lineTo(-8, 0);
     ctx.lineTo(0, 12);
     ctx.closePath();
-    ctx.fillStyle = isCyan ? "#8be8ff" : "#caa2ff";
+    ctx.fillStyle = shard.errorFlash > 0.2
+      ? "#ff6b86"
+      : activeLevel > 0.2
+      ? "#ffe58f"
+      : shard.isCyan
+      ? "#8be8ff"
+      : "#caa2ff";
     ctx.fill();
 
     // Right crystal facet
@@ -559,8 +774,23 @@ function drawSymmetryShards() {
     ctx.lineTo(8, 0);
     ctx.lineTo(0, 12);
     ctx.closePath();
-    ctx.fillStyle = isCyan ? "#3ca8dc" : "#7c50c8";
+    ctx.fillStyle = shard.errorFlash > 0.2
+      ? "#c93252"
+      : activeLevel > 0.2
+      ? "#d4a638"
+      : shard.isCyan
+      ? "#3ca8dc"
+      : "#7c50c8";
     ctx.fill();
+
+    ctx.restore();
+
+    // Small shard number badge (1-8) for keyboard & mouse clarity
+    ctx.font = "bold 12px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = activeLevel > 0.2 ? "#fff5d6" : "#e6f2ff";
+    ctx.fillText(String(shard.id), 0, 24);
 
     ctx.restore();
   }
@@ -908,6 +1138,73 @@ function drawHUD() {
   ctx.fillStyle = "#8ce8ff";
   ctx.textAlign = "left";
   ctx.fillText(`Speed: ${displaySpeed}`, LOGICAL_WIDTH - 308, 102);
+
+  // --- Bottom-Left HUD Panel: 3-Shard Harmonic Sequence & Progress ---
+  drawHudPanel(22, LOGICAL_HEIGHT - 108, 326, 88);
+
+  ctx.fillStyle = "#f4dfac";
+  ctx.font = "bold 15px Georgia, serif";
+  ctx.textAlign = "left";
+  ctx.fillText("HARMONIC SEQUENCE", 40, LOGICAL_HEIGHT - 84);
+
+  ctx.fillStyle = "#c39eff";
+  ctx.textAlign = "right";
+  ctx.fillText(`${harmonicState.progress} / ${harmonicState.sequence.length}`, 330, LOGICAL_HEIGHT - 84);
+
+  // Draw the 3 sequence slots
+  for (let i = 0; i < harmonicState.sequence.length; i++) {
+    const slotX = 40 + i * 96;
+    const slotY = LOGICAL_HEIGHT - 64;
+    const shardId = harmonicState.sequence[i];
+    const isCompleted = i < harmonicState.progress;
+    const isCurrent = i === harmonicState.progress;
+
+    ctx.fillStyle = isCompleted
+      ? "rgba(218, 178, 72, 0.30)"
+      : isCurrent
+      ? "rgba(130, 224, 255, 0.22)"
+      : "rgba(22, 18, 40, 0.75)";
+    ctx.strokeStyle = isCompleted
+      ? "#f5cf70"
+      : isCurrent
+      ? "#8ce8ff"
+      : "rgba(180, 160, 220, 0.35)";
+    ctx.lineWidth = isCurrent ? 2 : 1.5;
+
+    ctx.beginPath();
+    ctx.roundRect(slotX, slotY, 82, 30, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "bold 15px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = isCompleted ? "#ffe9a8" : isCurrent ? "#ffffff" : "#9aa8c7";
+    ctx.fillText(`#${shardId} (${SHARD_NOTES[shardId - 1]})`, slotX + 41, slotY + 15);
+  }
+
+  // --- Top-Center Feedback Banner (Success / Incorrect / Hint) ---
+  let fbBorder = "rgba(216, 178, 86, 0.45)";
+  let fbText = "#dbe8ff";
+  if (harmonicState.feedbackType === "success") {
+    fbBorder = "rgba(140, 232, 255, 0.85)";
+    fbText = "#9cf2ff";
+  } else if (harmonicState.feedbackType === "error") {
+    fbBorder = "rgba(255, 92, 120, 0.9)";
+    fbText = "#ff99aa";
+  }
+
+  ctx.fillStyle = "rgba(11, 9, 22, 0.82)";
+  ctx.strokeStyle = fbBorder;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(CENTER_X - 210, 16, 420, 34, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "bold 14px Georgia, serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = fbText;
+  ctx.fillText(harmonicState.feedbackText, CENTER_X, 33);
 
   ctx.restore();
 }
