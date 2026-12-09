@@ -118,6 +118,46 @@ const LEVEL_CONFIGS = {
     trackOuter: "#12152d",
     trackBorder: "#f3cf72",
   },
+  4: {
+    name: "TILTED CRYSTAL TRIAL",
+    subtitle: "Transport the Sacred Crystal Safely",
+    timeLimit: 90,
+    sequenceLength: 4,
+    timingSpeed: 1.0,
+    obstacleSpeedMultiplier: 1.15,
+    dualLane: false,
+    hasCrystalPayload: true,
+    glassPalette: [
+      "rgba(218, 156, 48, 0.38)",
+      "rgba(148, 52, 186, 0.36)",
+      "rgba(42, 178, 206, 0.32)",
+      "rgba(182, 46, 92, 0.32)",
+    ],
+    bgCenter: "#281430",
+    bgMid: "#130a1c",
+    bgEdge: "#050308",
+    trackInner: "#1b1126",
+    trackMid: "#2c1b3b",
+    trackOuter: "#160d20",
+    trackBorder: "#ffd470",
+  },
+};
+
+// --- 3i. Crystal Payload & Checkpoint State (Phase 15, Level 4) -------------
+const PAYLOAD_CHECKPOINT_ANGLES = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
+
+const crystalPayload = {
+  x: CENTER_X,
+  y: CENTER_Y - TRACK_MID_RADIUS,
+  rotation: 0,
+  floatOffset: 0,
+  stability: 100, // 0..100
+  tilt: 0,        // -1..1 prepared for Phase 16 beam balancing
+  status: "STABLE", // "STABLE" | "WOBBLING" | "CRITICAL"
+  checkpointIndex: 0,
+  checkpointX: CENTER_X + 36,
+  checkpointY: CENTER_Y - TRACK_MID_RADIUS,
+  checkpointAngle: 0,
 };
 
 // --- 3f. Dual-Lane Track Structure (Phase 11) -------------------------------
@@ -767,6 +807,18 @@ function startLevel(levelNum, initialStatus = "playing", resetScore = false) {
   symmetryAxes.deltaDeg = 18;
   symmetryAxes.isMisaligned = true;
 
+  crystalPayload.x = player.x - 26;
+  crystalPayload.y = player.y;
+  crystalPayload.rotation = 0;
+  crystalPayload.floatOffset = 0;
+  crystalPayload.stability = 100;
+  crystalPayload.tilt = 0;
+  crystalPayload.status = "STABLE";
+  crystalPayload.checkpointIndex = 0;
+  crystalPayload.checkpointX = player.x;
+  crystalPayload.checkpointY = player.y;
+  crystalPayload.checkpointAngle = 0;
+
   obstacles = createObstacles(levelNum);
   updateObstacles(0);
 
@@ -840,6 +892,8 @@ canvas.addEventListener("click", (e) => {
         startLevel(2, "intro", false);
       } else if (gameState.level === 2) {
         startLevel(3, "intro", false);
+      } else if (gameState.level === 3) {
+        startLevel(4, "intro", false);
       } else {
         gameState.status = "level3_ready";
       }
@@ -885,6 +939,8 @@ window.addEventListener("keydown", (e) => {
         startLevel(2, "intro", false);
       } else if (gameState.level === 2) {
         startLevel(3, "intro", false);
+      } else if (gameState.level === 3) {
+        startLevel(4, "intro", false);
       } else {
         gameState.status = "level3_ready";
       }
@@ -1083,11 +1139,89 @@ function update(deltaTime) {
   updatePlayer(deltaTime);
   updateObstacles(deltaTime);
   checkObstacleCollisions();
+  updateCrystalPayload(deltaTime);
   updateShards(deltaTime);
   updateTimingMeter(deltaTime);
   updateSymmetryAxes(deltaTime);
   updateAcousticGate(deltaTime);
   checkLevel1Completion();
+}
+
+/**
+ * Updates Level 4 Crystal Payload smooth following, rotation, floating,
+ * stability, checkpoints, and unstable penalty.
+ */
+function updateCrystalPayload(deltaTime) {
+  if (!LEVEL_CONFIGS[gameState.level]?.hasCrystalPayload) return;
+
+  // Smoothly trail behind the player's vehicle
+  const targetX = player.x - Math.cos(player.angle) * 26;
+  const targetY = player.y - Math.sin(player.angle) * 26;
+  const followAlpha = Math.min(1, deltaTime * 8.5);
+  crystalPayload.x += (targetX - crystalPayload.x) * followAlpha;
+  crystalPayload.y += (targetY - crystalPayload.y) * followAlpha;
+
+  crystalPayload.rotation += deltaTime * 1.5;
+  crystalPayload.floatOffset = Math.sin(gameState.elapsedTime * 3.0) * 4;
+
+  // Stability changes fairly based on driving smoothness
+  const sharpHighSpeedTurn = (keys.left || keys.right) && Math.abs(player.speed) > 250;
+  if (sharpHighSpeedTurn) {
+    crystalPayload.stability = Math.max(0, crystalPayload.stability - 14 * deltaTime);
+    crystalPayload.tilt = Math.max(-1, Math.min(1, (keys.left ? -1 : 1) * 0.65));
+  } else {
+    crystalPayload.stability = Math.min(100, crystalPayload.stability + 6 * deltaTime);
+    crystalPayload.tilt *= Math.max(0, 1 - deltaTime * 4);
+  }
+
+  crystalPayload.status = crystalPayload.stability >= 60
+    ? "STABLE"
+    : crystalPayload.stability >= 25
+    ? "WOBBLING"
+    : "CRITICAL";
+
+  // Check next checkpoint
+  const nextCpIdx = (crystalPayload.checkpointIndex + 1) % PAYLOAD_CHECKPOINT_ANGLES.length;
+  if (nextCpIdx > crystalPayload.checkpointIndex) {
+    const cpAngle = PAYLOAD_CHECKPOINT_ANGLES[nextCpIdx];
+    const cpX = CENTER_X + Math.cos(cpAngle) * TRACK_MID_RADIUS;
+    const cpY = CENTER_Y + Math.sin(cpAngle) * TRACK_MID_RADIUS;
+    if (Math.hypot(player.x - cpX, player.y - cpY) < 48) {
+      crystalPayload.checkpointIndex = nextCpIdx;
+      crystalPayload.checkpointX = cpX;
+      crystalPayload.checkpointY = cpY;
+      crystalPayload.checkpointAngle = cpAngle + Math.PI / 2;
+      gameState.score += 75;
+      playGateStateSound("CHARGING");
+      harmonicState.feedbackText = `Checkpoint #${nextCpIdx} Reached! Crystal Secured (+75)`;
+      harmonicState.feedbackType = "success";
+      harmonicState.feedbackTimer = 1.8;
+    }
+  }
+
+  // Fair penalty if crystal becomes completely unstable
+  if (crystalPayload.stability <= 0) {
+    crystalPayload.stability = 75;
+    crystalPayload.status = "STABLE";
+    player.speed = 0;
+    player.x = crystalPayload.checkpointX;
+    player.y = crystalPayload.checkpointY;
+    player.angle = crystalPayload.checkpointAngle;
+    crystalPayload.x = player.x - Math.cos(player.angle) * 26;
+    crystalPayload.y = player.y - Math.sin(player.angle) * 26;
+    player.invulnTimer = 1.5;
+
+    gameState.lives = Math.max(0, gameState.lives - 1);
+    playShardTone(130, true);
+    if (gameState.lives <= 0) {
+      gameState.status = "gameover";
+      gameState.gameOverReason = "Crystal Shattered — Out of Lives!";
+    } else {
+      harmonicState.feedbackText = `Crystal Unstable! Returned to Checkpoint #${crystalPayload.checkpointIndex}`;
+      harmonicState.feedbackType = "error";
+      harmonicState.feedbackTimer = 2.2;
+    }
+  }
 }
 
 /**
@@ -1183,6 +1317,9 @@ function checkObstacleCollisions() {
       player.invulnTimer = 1.25;
       player.hitFlash = 0.35;
       obs.hitFlash = 0.45;
+      if (LEVEL_CONFIGS[gameState.level]?.hasCrystalPayload) {
+        crystalPayload.stability = Math.max(0, crystalPayload.stability - 22);
+      }
 
       playShardTone(145, true);
       if (isDual) {
@@ -2505,9 +2642,10 @@ function drawPlayerCar() {
 function drawHUD() {
   ctx.save();
 
-  // --- Left HUD Panel: Game Title, Level & Symmetry Axis (Level 3) ---
+  // --- Left HUD Panel: Game Title, Level & Axis/Payload Status ---
   const levelCfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
-  drawHudPanel(22, 20, 326, levelCfg.dualLane ? 108 : 76);
+  const leftPanelH = levelCfg.dualLane || levelCfg.hasCrystalPayload ? 108 : 76;
+  drawHudPanel(22, 20, 326, leftPanelH);
 
   ctx.fillStyle = "#f4dfac";
   ctx.font = "bold 18px Georgia, serif";
@@ -2535,6 +2673,21 @@ function drawHUD() {
       330,
       102
     );
+    ctx.textAlign = "left";
+  } else if (levelCfg.hasCrystalPayload) {
+    const stabPct = Math.round(crystalPayload.stability);
+    const stabColor = crystalPayload.status === "STABLE"
+      ? "#8ce8ff"
+      : crystalPayload.status === "WOBBLING"
+      ? "#f3cf72"
+      : "#ff8da1";
+    ctx.font = "bold 13px Georgia, serif";
+    ctx.fillStyle = stabColor;
+    ctx.fillText(`Crystal: ${crystalPayload.status} (${stabPct}%)`, 40, 102);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#d9c8ff";
+    ctx.fillText(`CP: ${crystalPayload.checkpointIndex}/3`, 330, 102);
     ctx.textAlign = "left";
   }
 
@@ -3237,7 +3390,9 @@ function drawEndScreen() {
 
     ctx.font = "16px Georgia, serif";
     ctx.fillStyle = "#d8f8f2";
-    const introLine = cfg.dualLane
+    const introLine = cfg.hasCrystalPayload
+      ? "Transport the Crystal Payload  •  Reach Checkpoints Safely"
+      : cfg.dualLane
       ? "Dual-Lane Circuit  •  Press Q / Tab / Shift to Switch Lanes"
       : `${cfg.sequenceLength}-Note Sequence  •  Brisker Timing  •  Faster Obstacles`;
     ctx.fillText(introLine, CENTER_X, cardY + 134);
@@ -3315,6 +3470,8 @@ function drawEndScreen() {
         ? "Next Level (Level 2)"
         : gameState.level === 2
         ? "Next Level (Level 3)"
+        : gameState.level === 3
+        ? "Next Level (Level 4)"
         : "Continue",
       "#f3cf72"
     );
@@ -3350,6 +3507,81 @@ function drawModalButton(btn, label, accentColor) {
   ctx.fillText(label, btn.x + btn.width / 2, btn.y + btn.height / 2);
 }
 
+/**
+ * Draws the Level 4 Crystal Payload checkpoints, tether, and floating crystal.
+ */
+function drawCrystalPayload() {
+  if (!LEVEL_CONFIGS[gameState.level]?.hasCrystalPayload) return;
+
+  // Draw track checkpoints
+  for (let i = 1; i < PAYLOAD_CHECKPOINT_ANGLES.length; i++) {
+    const a = PAYLOAD_CHECKPOINT_ANGLES[i];
+    const cx = CENTER_X + Math.cos(a) * TRACK_MID_RADIUS;
+    const cy = CENTER_Y + Math.sin(a) * TRACK_MID_RADIUS;
+    const reached = crystalPayload.checkpointIndex >= i;
+    const isNext = crystalPayload.checkpointIndex + 1 === i;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, isNext ? 22 : 17, 0, Math.PI * 2);
+    ctx.strokeStyle = reached
+      ? "rgba(140, 255, 210, 0.7)"
+      : isNext
+      ? "rgba(255, 212, 112, 0.9)"
+      : "rgba(180, 160, 220, 0.35)";
+    ctx.lineWidth = isNext ? 2.5 : 1.5;
+    ctx.stroke();
+
+    ctx.font = "bold 11px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = reached ? "#8cffd6" : "#f5cf70";
+    ctx.fillText(`CP${i}`, cx, cy);
+    ctx.restore();
+  }
+
+  // Tether beam between player and crystal payload
+  const cy = crystalPayload.y + crystalPayload.floatOffset;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(player.x, player.y);
+  ctx.lineTo(crystalPayload.x, cy);
+  ctx.strokeStyle = crystalPayload.status === "CRITICAL"
+    ? "rgba(255, 110, 138, 0.6)"
+    : "rgba(140, 232, 255, 0.55)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Floating, rotating crystal payload
+  ctx.translate(crystalPayload.x, cy);
+  ctx.rotate(crystalPayload.rotation);
+  const auraColor = crystalPayload.status === "STABLE"
+    ? "rgba(130, 232, 255, 0.9)"
+    : crystalPayload.status === "WOBBLING"
+    ? "rgba(245, 207, 112, 0.95)"
+    : "rgba(255, 92, 120, 0.95)";
+  ctx.shadowColor = auraColor;
+  ctx.shadowBlur = 18;
+
+  ctx.beginPath();
+  ctx.moveTo(0, -14);
+  ctx.lineTo(10, 0);
+  ctx.lineTo(0, 14);
+  ctx.lineTo(-10, 0);
+  ctx.closePath();
+  ctx.fillStyle = crystalPayload.status === "CRITICAL"
+    ? "#ff8da1"
+    : crystalPayload.status === "WOBBLING"
+    ? "#ffe58f"
+    : "#9cf0ff";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 // --- 7. Render & Main Game Loop ---------------------------------------------
 function render() {
   ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
@@ -3365,6 +3597,7 @@ function render() {
   drawObstacles();
   drawSymmetryShards();
   drawCentralCrystal();
+  drawCrystalPayload();
   drawPlayerCar();
   drawHUD();
   drawEndScreen();
