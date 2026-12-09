@@ -51,12 +51,40 @@ backgroundCanvas.height = LOGICAL_HEIGHT;
 const bgCtx = backgroundCanvas.getContext("2d");
 
 // --- 3. Game State ----------------------------------------------------------
+const LEVEL_1_TIME_LIMIT = 60;
+
 const gameState = {
   title: "SYMMETRY-SHARD CARILLON",
   level: 1,
   score: 0,
   lives: 3,
   elapsedTime: 0,
+  timeRemaining: LEVEL_1_TIME_LIMIT,
+  status: "playing", // "playing" | "won" | "gameover"
+  gameOverReason: "",
+};
+
+// --- 3a. Acoustic Gate & Finish Line State (Phase 5) ------------------------
+const acousticGate = {
+  x: CENTER_X,
+  y: CENTER_Y + TRACK_MID_RADIUS,
+  unlocked: false,
+  openProgress: 0, // 0 = locked/closed, 1 = fully open
+  passed: false,
+};
+
+const finishLine = {
+  x: CENTER_X,
+  yMin: CENTER_Y - TRACK_OUTER_RADIUS + 4,
+  yMax: CENTER_Y - TRACK_INNER_RADIUS - 4,
+};
+
+const restartButton = {
+  x: CENTER_X - 120,
+  y: CENTER_Y + 76,
+  width: 240,
+  height: 48,
+  hovered: false,
 };
 
 let lastTimestamp = 0;
@@ -115,7 +143,7 @@ generateHarmonicSequence();
 
 // --- 3b. Player Vehicle & Input State (Phase 3) -----------------------------
 const player = {
-  x: CENTER_X,
+  x: CENTER_X + 36,
   y: CENTER_Y - TRACK_MID_RADIUS,
   angle: 0, // Facing right (clockwise along top of track)
   speed: 0,
@@ -194,8 +222,57 @@ function findNearestShardToPlayer() {
   return nearest;
 }
 
+function isPointInRestartButton(lx, ly) {
+  return (
+    lx >= restartButton.x &&
+    lx <= restartButton.x + restartButton.width &&
+    ly >= restartButton.y &&
+    ly <= restartButton.y + restartButton.height
+  );
+}
+
+function restartLevel1() {
+  gameState.status = "playing";
+  gameState.score = 0;
+  gameState.lives = 3;
+  gameState.elapsedTime = 0;
+  gameState.timeRemaining = LEVEL_1_TIME_LIMIT;
+  gameState.gameOverReason = "";
+
+  player.x = CENTER_X + 36;
+  player.y = CENTER_Y - TRACK_MID_RADIUS;
+  player.angle = 0;
+  player.speed = 0;
+  player.hitFlash = 0;
+
+  acousticGate.unlocked = false;
+  acousticGate.openProgress = 0;
+  acousticGate.passed = false;
+
+  for (const shard of shards) {
+    shard.activationGlow = 0;
+    shard.errorFlash = 0;
+    shard.matched = false;
+    shard.hovered = false;
+  }
+
+  harmonicState.feedbackText = "Unlock the Acoustic Gate (Click or 1-8)";
+  harmonicState.feedbackType = "info";
+  harmonicState.feedbackTimer = 0;
+  generateHarmonicSequence();
+}
+
 canvas.addEventListener("mousemove", (e) => {
   const pos = screenToLogical(e.clientX, e.clientY);
+
+  if (gameState.status !== "playing") {
+    restartButton.hovered = isPointInRestartButton(pos.x, pos.y);
+    for (const shard of shards) shard.hovered = false;
+    canvas.style.cursor = restartButton.hovered ? "pointer" : "default";
+    return;
+  }
+
+  restartButton.hovered = false;
   const hit = findShardAtPoint(pos.x, pos.y);
   for (const shard of shards) {
     shard.hovered = shard === hit;
@@ -205,6 +282,14 @@ canvas.addEventListener("mousemove", (e) => {
 
 canvas.addEventListener("click", (e) => {
   const pos = screenToLogical(e.clientX, e.clientY);
+
+  if (gameState.status !== "playing") {
+    if (isPointInRestartButton(pos.x, pos.y)) {
+      restartLevel1();
+    }
+    return;
+  }
+
   const hit = findShardAtPoint(pos.x, pos.y);
   if (hit) {
     activateShard(hit.id);
@@ -213,6 +298,14 @@ canvas.addEventListener("click", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
+
+  if (gameState.status !== "playing") {
+    if (e.key.toLowerCase() === "r" || e.key === "Enter") {
+      restartLevel1();
+    }
+    return;
+  }
+
   if (e.key >= "1" && e.key <= "8") {
     activateShard(Number(e.key));
   } else if (e.key === " " || e.key.toLowerCase() === "e") {
@@ -366,8 +459,55 @@ function buildStaticRoseWindow(targetCtx) {
 function update(deltaTime) {
   gameState.elapsedTime += deltaTime;
   updateParticles(deltaTime);
+
+  if (gameState.status !== "playing") {
+    return;
+  }
+
+  gameState.timeRemaining = Math.max(0, gameState.timeRemaining - deltaTime);
+  if (gameState.timeRemaining <= 0) {
+    gameState.status = "gameover";
+    gameState.gameOverReason = "Time Expired!";
+    return;
+  }
+
   updatePlayer(deltaTime);
   updateShards(deltaTime);
+  updateAcousticGate(deltaTime);
+  checkLevel1Completion();
+}
+
+/**
+ * Animates the acoustic gate opening once unlocked.
+ */
+function updateAcousticGate(deltaTime) {
+  if (acousticGate.unlocked && acousticGate.openProgress < 1) {
+    acousticGate.openProgress = Math.min(1, acousticGate.openProgress + deltaTime * 1.4);
+  }
+}
+
+/**
+ * Checks if the player has passed through the unlocked acoustic gate and
+ * crossed the top finish line to complete Level 1.
+ */
+function checkLevel1Completion() {
+  if (!acousticGate.unlocked) return;
+
+  // Detect passing through the bottom acoustic gate
+  if (player.y > CENTER_Y && Math.abs(player.x - CENTER_X) < 28) {
+    acousticGate.passed = true;
+  }
+
+  // Detect crossing the top finish line after passing the gate
+  if (
+    acousticGate.passed &&
+    player.y < CENTER_Y &&
+    Math.abs(player.x - CENTER_X) < 22
+  ) {
+    const timeBonus = Math.round(gameState.timeRemaining * 10);
+    gameState.score += 500 + timeBonus;
+    gameState.status = "won";
+  }
 }
 
 /**
@@ -414,9 +554,14 @@ function activateShard(shardId) {
 
     if (harmonicState.progress >= harmonicState.sequence.length) {
       gameState.score += 200;
-      harmonicState.feedbackText = "Harmony Complete! +300 Resonance";
+      if (!acousticGate.unlocked) {
+        acousticGate.unlocked = true;
+        harmonicState.feedbackText = "Acoustic Gate Unlocked! Cross the Finish Line!";
+      } else {
+        harmonicState.feedbackText = "Harmony Complete! +300 Resonance";
+      }
       harmonicState.feedbackType = "success";
-      harmonicState.feedbackTimer = 2.2;
+      harmonicState.feedbackTimer = 2.6;
       generateHarmonicSequence();
     } else {
       harmonicState.feedbackText = `Shard #${shard.id} (${shard.note}) Activated! (${harmonicState.progress}/3)`;
@@ -429,9 +574,16 @@ function activateShard(shardId) {
     for (const s of shards) {
       s.matched = false;
     }
-    harmonicState.feedbackText = `Wrong Shard #${shard.id}! Sequence Reset`;
+    gameState.lives = Math.max(0, gameState.lives - 1);
+    if (gameState.lives <= 0) {
+      gameState.status = "gameover";
+      gameState.gameOverReason = "Out of Lives!";
+      harmonicState.feedbackText = "Harmony Shattered!";
+    } else {
+      harmonicState.feedbackText = `Wrong Shard #${shard.id}! -1 Life & Sequence Reset`;
+    }
     harmonicState.feedbackType = "error";
-    harmonicState.feedbackTimer = 1.8;
+    harmonicState.feedbackTimer = 2.0;
   }
 }
 
@@ -517,6 +669,18 @@ function constrainPlayerToTrack() {
     player.y = CENTER_Y + ny * maxRadius;
     player.speed *= 0.65;
     player.hitFlash = 0.18;
+  }
+
+  // Block passage through the locked acoustic gate at the bottom of the track
+  if (!acousticGate.unlocked && player.y > CENTER_Y) {
+    const gateHalfWidth = player.radius + 10;
+    if (Math.abs(player.x - CENTER_X) < gateHalfWidth) {
+      player.x = player.x >= CENTER_X
+        ? CENTER_X + gateHalfWidth
+        : CENTER_X - gateHalfWidth;
+      player.speed *= 0.45;
+      player.hitFlash = 0.18;
+    }
   }
 }
 
@@ -1120,9 +1284,9 @@ function drawHUD() {
   ctx.textAlign = "left";
   ctx.fillText(`Score: ${gameState.score}`, LOGICAL_WIDTH - 308, 44);
 
-  ctx.fillStyle = "#f3cf72";
+  ctx.fillStyle = gameState.timeRemaining <= 10 ? "#ff8da1" : "#f3cf72";
   ctx.textAlign = "right";
-  ctx.fillText(`Time: ${formatTime(gameState.elapsedTime)}`, LOGICAL_WIDTH - 42, 44);
+  ctx.fillText(`Time: ${formatTime(Math.ceil(gameState.timeRemaining))}`, LOGICAL_WIDTH - 42, 44);
 
   // Lives label + 3 glowing crystal pips
   ctx.fillStyle = "#d9c8ff";
@@ -1133,11 +1297,15 @@ function drawHUD() {
     drawLifeShardPip(LOGICAL_WIDTH - 208 + i * 24, 73);
   }
 
-  // Current vehicle speed
+  // Current vehicle speed & Gate Status
   const displaySpeed = Math.round(Math.abs(player.speed));
   ctx.fillStyle = "#8ce8ff";
   ctx.textAlign = "left";
   ctx.fillText(`Speed: ${displaySpeed}`, LOGICAL_WIDTH - 308, 102);
+
+  ctx.fillStyle = acousticGate.unlocked ? "#8ce8ff" : "#ff9fb0";
+  ctx.textAlign = "right";
+  ctx.fillText(acousticGate.unlocked ? "Gate: OPEN" : "Gate: LOCKED", LOGICAL_WIDTH - 42, 102);
 
   // --- Bottom-Left HUD Panel: 3-Shard Harmonic Sequence & Progress ---
   drawHudPanel(22, LOGICAL_HEIGHT - 108, 326, 88);
@@ -1265,6 +1433,191 @@ function drawHudPanel(x, y, width, height) {
   ctx.restore();
 }
 
+/**
+ * Draws a visible checkered & luminous racing finish line at the top of the track.
+ */
+function drawFinishLine() {
+  const yStart = finishLine.yMin;
+  const yEnd = finishLine.yMax;
+  const squareSize = 10;
+  const rows = Math.floor((yEnd - yStart) / squareSize);
+
+  ctx.save();
+  for (let r = 0; r < rows; r++) {
+    const sy = yStart + r * squareSize;
+    for (let c = 0; c < 2; c++) {
+      const sx = finishLine.x - squareSize + c * squareSize;
+      const isLight = (r + c) % 2 === 0;
+      ctx.fillStyle = isLight ? "rgba(247, 232, 185, 0.9)" : "rgba(24, 20, 44, 0.9)";
+      ctx.fillRect(sx, sy, squareSize, squareSize);
+    }
+  }
+
+  // Glowing golden finish line posts
+  ctx.shadowColor = "rgba(140, 232, 255, 0.75)";
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = "#f3cf72";
+  ctx.beginPath();
+  ctx.arc(finishLine.x, yStart - 2, 5, 0, Math.PI * 2);
+  ctx.arc(finishLine.x, yEnd + 2, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws the Phase 5 Acoustic Gate at the bottom of the track with smooth
+ * glowing opening animation once unlocked.
+ */
+function drawAcousticGate() {
+  const topY = CENTER_Y + TRACK_INNER_RADIUS + 4;
+  const bottomY = CENTER_Y + TRACK_OUTER_RADIUS - 4;
+  const span = bottomY - topY;
+  const halfSpan = span / 2;
+  const openOffset = acousticGate.openProgress * (halfSpan - 6);
+  const pulse = 0.75 + 0.25 * Math.sin(gameState.elapsedTime * 3.5);
+
+  ctx.save();
+
+  // Left/right gate pillars on inner & outer borders
+  ctx.shadowColor = acousticGate.unlocked
+    ? "rgba(130, 232, 255, 0.9)"
+    : "rgba(218, 178, 72, 0.85)";
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = acousticGate.unlocked ? "#8ce8ff" : "#e6c367";
+  ctx.beginPath();
+  ctx.arc(CENTER_X, topY, 6, 0, Math.PI * 2);
+  ctx.arc(CENTER_X, bottomY, 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Parting acoustic energy doors
+  const doorHeight = halfSpan - openOffset;
+  if (doorHeight > 2) {
+    ctx.strokeStyle = acousticGate.unlocked
+      ? `rgba(140, 232, 255, ${0.85 * (1 - acousticGate.openProgress * 0.6)})`
+      : `rgba(245, 196, 86, ${0.9 * pulse})`;
+    ctx.lineWidth = 6;
+
+    // Upper door leaf
+    ctx.beginPath();
+    ctx.moveTo(CENTER_X, topY);
+    ctx.lineTo(CENTER_X, topY + doorHeight);
+    ctx.stroke();
+
+    // Lower door leaf
+    ctx.beginPath();
+    ctx.moveTo(CENTER_X, bottomY);
+    ctx.lineTo(CENTER_X, bottomY - doorHeight);
+    ctx.stroke();
+  }
+
+  // Acoustic resonance arc emblem at gate center
+  const midY = (topY + bottomY) / 2;
+  ctx.beginPath();
+  ctx.arc(CENTER_X, midY, 14 + acousticGate.openProgress * 12, 0, Math.PI * 2);
+  ctx.strokeStyle = acousticGate.unlocked
+    ? `rgba(140, 232, 255, ${(1 - acousticGate.openProgress) * 0.85 + 0.15})`
+    : `rgba(255, 118, 142, ${0.75 * pulse})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Draws the Victory or Game-Over overlay screen with a Restart Level 1 button.
+ */
+function drawEndScreen() {
+  if (gameState.status === "playing") return;
+
+  const isWin = gameState.status === "won";
+
+  ctx.save();
+  ctx.fillStyle = "rgba(5, 4, 12, 0.78)";
+  ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+  // Center modal card
+  const cardW = 500;
+  const cardH = 290;
+  const cardX = CENTER_X - cardW / 2;
+  const cardY = CENTER_Y - cardH / 2;
+
+  ctx.shadowColor = isWin
+    ? "rgba(130, 232, 255, 0.55)"
+    : "rgba(255, 92, 120, 0.5)";
+  ctx.shadowBlur = 28;
+  ctx.fillStyle = "rgba(14, 11, 28, 0.95)";
+  ctx.strokeStyle = isWin ? "#f3cf72" : "#ff6b86";
+  ctx.lineWidth = 3;
+
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 14);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Title
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold 32px Georgia, serif";
+  ctx.fillStyle = isWin ? "#f7e2a4" : "#ff8da1";
+  ctx.fillText(
+    isWin ? "LEVEL 1 COMPLETED" : "GAME OVER",
+    CENTER_X,
+    cardY + 58
+  );
+
+  // Subtitle / Reason
+  ctx.font = "18px Georgia, serif";
+  ctx.fillStyle = isWin ? "#8ce8ff" : "#e8d6ff";
+  ctx.fillText(
+    isWin
+      ? "The Acoustic Gate Resonates in Harmony!"
+      : gameState.gameOverReason || "Harmony Lost",
+    CENTER_X,
+    cardY + 105
+  );
+
+  // Stats line
+  ctx.font = "bold 19px Georgia, serif";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(
+    `Final Score: ${gameState.score}   |   Time Left: ${formatTime(Math.ceil(gameState.timeRemaining))}`,
+    CENTER_X,
+    cardY + 150
+  );
+
+  // Restart Level 1 Button
+  ctx.fillStyle = restartButton.hovered
+    ? "rgba(218, 178, 72, 0.35)"
+    : "rgba(130, 224, 255, 0.16)";
+  ctx.strokeStyle = restartButton.hovered ? "#ffe58f" : "#8ce8ff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(
+    restartButton.x,
+    restartButton.y,
+    restartButton.width,
+    restartButton.height,
+    10
+  );
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "bold 18px Georgia, serif";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(
+    "Restart Level 1",
+    CENTER_X,
+    restartButton.y + restartButton.height / 2
+  );
+
+  ctx.font = "13px Georgia, serif";
+  ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
+  ctx.fillText("Click button or press R / Enter", CENTER_X, cardY + 266);
+
+  ctx.restore();
+}
+
 // --- 7. Render & Main Game Loop ---------------------------------------------
 function render() {
   ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
@@ -1273,10 +1626,13 @@ function render() {
   drawParticles();
   drawMusicalDecorations();
   drawRacingTrack();
+  drawFinishLine();
+  drawAcousticGate();
   drawSymmetryShards();
   drawCentralCrystal();
   drawPlayerCar();
   drawHUD();
+  drawEndScreen();
 }
 
 function gameLoop(timestamp) {
