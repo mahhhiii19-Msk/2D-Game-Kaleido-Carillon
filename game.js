@@ -1,9 +1,10 @@
 // ============================================================================
-// Symmetry-Shard Carillon — Phase 1
+// Symmetry-Shard Carillon — Phase 2: Game Screen Design
 // ============================================================================
 // Logical resolution: 1280 x 720
-// Beginner-friendly, organized canvas setup with a dark-fantasy rose-window
-// background, circular racing track, central crystal, HUD, and game loop.
+// Preserves Phase 1 structure while enhancing the dark-fantasy stained-glass
+// rose-window, glowing racing track, symmetry shards, carillon bells,
+// musical symbols, floating particles, and full HUD.
 // ============================================================================
 
 // --- 1. Configuration & Constants -------------------------------------------
@@ -13,18 +14,26 @@ const LOGICAL_HEIGHT = 720;
 const CENTER_X = LOGICAL_WIDTH / 2;
 const CENTER_Y = LOGICAL_HEIGHT / 2;
 
-const TRACK_OUTER_RADIUS = 290;
-const TRACK_INNER_RADIUS = 175;
+const TRACK_OUTER_RADIUS = 295;
+const TRACK_INNER_RADIUS = 172;
 const TRACK_MID_RADIUS = (TRACK_OUTER_RADIUS + TRACK_INNER_RADIUS) / 2;
 
 const ROSE_SEGMENTS = 16;
+const PARTICLE_COUNT = 42;
 
-// Dark fantasy stained-glass jewel tones
+// Dark fantasy stained-glass jewel tones (purple, blue, cyan, gold)
 const GLASS_PALETTE = [
-  "rgba(116, 44, 168, 0.36)",  // Amethyst
-  "rgba(36, 86, 178, 0.36)",   // Sapphire
-  "rgba(166, 38, 86, 0.34)",   // Crimson
-  "rgba(34, 134, 118, 0.32)",  // Emerald
+  "rgba(122, 48, 184, 0.40)",  // Deep Amethyst
+  "rgba(42, 92, 196, 0.38)",   // Royal Sapphire
+  "rgba(36, 168, 198, 0.32)",  // Luminous Cyan
+  "rgba(202, 156, 54, 0.28)",  // Warm Gold
+];
+
+const PARTICLE_COLORS = [
+  "rgba(140, 228, 255, ", // Cyan
+  "rgba(178, 122, 255, ", // Purple
+  "rgba(245, 206, 112, ", // Gold
+  "rgba(96, 168, 255, ",  // Blue
 ];
 
 // --- 2. Canvas Setup --------------------------------------------------------
@@ -35,48 +44,73 @@ const ctx = canvas.getContext("2d");
 canvas.width = LOGICAL_WIDTH;
 canvas.height = LOGICAL_HEIGHT;
 
+// Offscreen buffer for static stained-glass rose-window geometry (60fps smooth)
+const backgroundCanvas = document.createElement("canvas");
+backgroundCanvas.width = LOGICAL_WIDTH;
+backgroundCanvas.height = LOGICAL_HEIGHT;
+const bgCtx = backgroundCanvas.getContext("2d");
+
 // --- 3. Game State ----------------------------------------------------------
 const gameState = {
-  title: "Symmetry-Shard Carillon",
-  score: 0,
+  title: "SYMMETRY-SHARD CARILLON",
   level: 1,
+  score: 0,
+  lives: 3,
   elapsedTime: 0,
 };
 
 let lastTimestamp = 0;
+const particles = createParticles(PARTICLE_COUNT);
 
-// --- 4. Update Logic --------------------------------------------------------
-function update(deltaTime) {
-  // Advance elapsed time for subtle ambient crystal & glass animations
-  gameState.elapsedTime += deltaTime;
-}
+// Pre-render static stained-glass rose-window once at startup
+buildStaticRoseWindow(bgCtx);
 
-// --- 5. Drawing Functions ---------------------------------------------------
+// --- 4. Initialization Helpers ----------------------------------------------
 
 /**
- * Draws the dark fantasy stained-glass rose-window background.
+ * Creates ambient floating arcane particles for the background atmosphere.
  */
-function drawStainedGlassBackground() {
-  // Deep obsidian-violet backdrop
-  const bgGradient = ctx.createRadialGradient(
+function createParticles(count) {
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    list.push({
+      x: Math.random() * LOGICAL_WIDTH,
+      y: Math.random() * LOGICAL_HEIGHT,
+      radius: 1.2 + Math.random() * 2.4,
+      speedX: (Math.random() - 0.5) * 14,
+      speedY: -8 - Math.random() * 16,
+      phase: Math.random() * Math.PI * 2,
+      colorPrefix: PARTICLE_COLORS[i % PARTICLE_COLORS.length],
+    });
+  }
+  return list;
+}
+
+/**
+ * Pre-renders the intricate dark-fantasy stained-glass rose-window architecture
+ * onto an offscreen canvas for smooth rendering performance.
+ */
+function buildStaticRoseWindow(targetCtx) {
+  // Deep obsidian-indigo backdrop
+  const bgGradient = targetCtx.createRadialGradient(
     CENTER_X,
     CENTER_Y,
     40,
     CENTER_X,
     CENTER_Y,
-    LOGICAL_WIDTH * 0.65
+    LOGICAL_WIDTH * 0.68
   );
-  bgGradient.addColorStop(0, "#1c1333");
-  bgGradient.addColorStop(0.5, "#100b1e");
-  bgGradient.addColorStop(1, "#06040a");
+  bgGradient.addColorStop(0, "#241644");
+  bgGradient.addColorStop(0.45, "#120d26");
+  bgGradient.addColorStop(1, "#05040a");
 
-  ctx.fillStyle = bgGradient;
-  ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  targetCtx.fillStyle = bgGradient;
+  targetCtx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
   const angleStep = (Math.PI * 2) / ROSE_SEGMENTS;
-  const ringRadii = [120, 220, 340, 480, 640];
+  const ringRadii = [110, 195, 315, 435, 560, 700];
 
-  // Draw colored stained-glass wedges across concentric rings
+  // Concentric stained-glass wedges
   for (let r = ringRadii.length - 1; r >= 0; r--) {
     const outerR = ringRadii[r];
     const innerR = r === 0 ? 0 : ringRadii[r - 1];
@@ -85,63 +119,170 @@ function drawStainedGlassBackground() {
       const startAngle = i * angleStep - Math.PI / 2;
       const endAngle = startAngle + angleStep;
 
-      ctx.beginPath();
-      ctx.arc(CENTER_X, CENTER_Y, outerR, startAngle, endAngle);
+      targetCtx.beginPath();
+      targetCtx.arc(CENTER_X, CENTER_Y, outerR, startAngle, endAngle);
       if (innerR > 0) {
-        ctx.arc(CENTER_X, CENTER_Y, innerR, endAngle, startAngle, true);
+        targetCtx.arc(CENTER_X, CENTER_Y, innerR, endAngle, startAngle, true);
       } else {
-        ctx.lineTo(CENTER_X, CENTER_Y);
+        targetCtx.lineTo(CENTER_X, CENTER_Y);
       }
-      ctx.closePath();
+      targetCtx.closePath();
 
-      // Alternate jewel colors around the rose window
       const colorIndex = (i + r) % GLASS_PALETTE.length;
-      ctx.fillStyle = GLASS_PALETTE[colorIndex];
-      ctx.fill();
+      targetCtx.fillStyle = GLASS_PALETTE[colorIndex];
+      targetCtx.fill();
 
-      // Dark lead-came outline between panes
-      ctx.strokeStyle = "rgba(8, 6, 14, 0.85)";
-      ctx.lineWidth = 3;
-      ctx.stroke();
+      // Lead-came outline
+      targetCtx.strokeStyle = "rgba(7, 5, 14, 0.9)";
+      targetCtx.lineWidth = 3;
+      targetCtx.stroke();
     }
   }
 
-  // Draw decorative gothic petal arches in the outer rose ring
+  // Symmetrical gothic petal medallions in the outer rose ring
   for (let i = 0; i < ROSE_SEGMENTS; i++) {
     const midAngle = (i + 0.5) * angleStep - Math.PI / 2;
-    const petalX = CENTER_X + Math.cos(midAngle) * 395;
-    const petalY = CENTER_Y + Math.sin(midAngle) * 395;
+    const petalX = CENTER_X + Math.cos(midAngle) * 380;
+    const petalY = CENTER_Y + Math.sin(midAngle) * 380;
 
-    ctx.beginPath();
-    ctx.arc(petalX, petalY, 46, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(212, 175, 55, 0.08)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(212, 175, 55, 0.22)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    targetCtx.beginPath();
+    targetCtx.arc(petalX, petalY, 44, 0, Math.PI * 2);
+    targetCtx.fillStyle = i % 2 === 0
+      ? "rgba(86, 196, 240, 0.10)"
+      : "rgba(218, 175, 64, 0.10)";
+    targetCtx.fill();
+    targetCtx.strokeStyle = "rgba(218, 175, 64, 0.28)";
+    targetCtx.lineWidth = 2;
+    targetCtx.stroke();
+
+    // Inner quatrefoil diamond
+    targetCtx.save();
+    targetCtx.translate(petalX, petalY);
+    targetCtx.rotate(midAngle + Math.PI / 2);
+    targetCtx.beginPath();
+    targetCtx.moveTo(0, -18);
+    targetCtx.lineTo(12, 0);
+    targetCtx.lineTo(0, 18);
+    targetCtx.lineTo(-12, 0);
+    targetCtx.closePath();
+    targetCtx.fillStyle = "rgba(166, 118, 255, 0.16)";
+    targetCtx.fill();
+    targetCtx.strokeStyle = "rgba(140, 228, 255, 0.25)";
+    targetCtx.lineWidth = 1.5;
+    targetCtx.stroke();
+    targetCtx.restore();
   }
 
-  // Subtle radial vignette to focus attention on the track
-  const vignette = ctx.createRadialGradient(
+  // Outer golden architectural rib rings
+  [335, 435, 560].forEach((radius, idx) => {
+    targetCtx.beginPath();
+    targetCtx.arc(CENTER_X, CENTER_Y, radius, 0, Math.PI * 2);
+    targetCtx.strokeStyle = idx === 1
+      ? "rgba(212, 175, 55, 0.28)"
+      : "rgba(116, 182, 240, 0.18)";
+    targetCtx.lineWidth = 2;
+    targetCtx.stroke();
+  });
+
+  // Radial vignette to frame the arena
+  const vignette = targetCtx.createRadialGradient(
     CENTER_X,
     CENTER_Y,
-    240,
+    250,
     CENTER_X,
     CENTER_Y,
-    LOGICAL_WIDTH * 0.62
+    LOGICAL_WIDTH * 0.65
   );
   vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
-  vignette.addColorStop(1, "rgba(4, 3, 8, 0.72)");
+  vignette.addColorStop(1, "rgba(4, 3, 9, 0.76)");
 
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  targetCtx.fillStyle = vignette;
+  targetCtx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+}
+
+// --- 5. Update Logic --------------------------------------------------------
+function update(deltaTime) {
+  gameState.elapsedTime += deltaTime;
+  updateParticles(deltaTime);
+}
+
+function updateParticles(deltaTime) {
+  for (const p of particles) {
+    p.x += p.speedX * deltaTime;
+    p.y += p.speedY * deltaTime;
+
+    // Wrap particles seamlessly around the screen
+    if (p.y < -10) {
+      p.y = LOGICAL_HEIGHT + 10;
+      p.x = Math.random() * LOGICAL_WIDTH;
+    }
+    if (p.x < -10) p.x = LOGICAL_WIDTH + 10;
+    if (p.x > LOGICAL_WIDTH + 10) p.x = -10;
+  }
+}
+
+// --- 6. Drawing Functions ---------------------------------------------------
+
+/**
+ * Draws the pre-rendered stained-glass rose-window plus subtle animated light rays.
+ */
+function drawStainedGlassBackground() {
+  ctx.drawImage(backgroundCanvas, 0, 0);
+
+  // Subtle rotating golden & cyan light shimmer through the rose window
+  ctx.save();
+  ctx.translate(CENTER_X, CENTER_Y);
+  ctx.rotate(gameState.elapsedTime * 0.04);
+
+  const rayCount = 8;
+  for (let i = 0; i < rayCount; i++) {
+    const angle = (i * Math.PI * 2) / rayCount;
+    ctx.save();
+    ctx.rotate(angle);
+
+    const rayGradient = ctx.createLinearGradient(0, 0, 0, -520);
+    rayGradient.addColorStop(0, "rgba(130, 220, 255, 0.0)");
+    rayGradient.addColorStop(0.35, i % 2 === 0
+      ? "rgba(130, 220, 255, 0.05)"
+      : "rgba(224, 182, 72, 0.05)");
+    rayGradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-34, -520);
+    ctx.lineTo(34, -520);
+    ctx.closePath();
+    ctx.fillStyle = rayGradient;
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  ctx.restore();
 }
 
 /**
- * Draws the basic circular racing track around the center.
+ * Draws subtle floating arcane particles across the arena.
+ */
+function drawParticles() {
+  ctx.save();
+  for (const p of particles) {
+    const alpha = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(gameState.elapsedTime * 2 + p.phase));
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.fillStyle = `${p.colorPrefix}${alpha.toFixed(3)})`;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the large circular racing track with glowing borders and symmetrical inlays.
  */
 function drawRacingTrack() {
-  // Track surface (donut ring)
+  const borderGlowPulse = 0.75 + 0.25 * Math.sin(gameState.elapsedTime * 2.4);
+
+  // Track surface (high-contrast obsidian-slate ring so it stays clearly visible)
   ctx.beginPath();
   ctx.arc(CENTER_X, CENTER_Y, TRACK_OUTER_RADIUS, 0, Math.PI * 2);
   ctx.arc(CENTER_X, CENTER_Y, TRACK_INNER_RADIUS, 0, Math.PI * 2, true);
@@ -155,40 +296,86 @@ function drawRacingTrack() {
     CENTER_Y,
     TRACK_OUTER_RADIUS
   );
-  trackGradient.addColorStop(0, "#161426");
-  trackGradient.addColorStop(0.5, "#1f1c34");
-  trackGradient.addColorStop(1, "#141222");
+  trackGradient.addColorStop(0, "#151328");
+  trackGradient.addColorStop(0.5, "#23203d");
+  trackGradient.addColorStop(1, "#141225");
 
   ctx.fillStyle = trackGradient;
   ctx.fill();
 
-  // Outer gold-trimmed track border
-  ctx.beginPath();
-  ctx.arc(CENTER_X, CENTER_Y, TRACK_OUTER_RADIUS, 0, Math.PI * 2);
-  ctx.strokeStyle = "#c9a449";
-  ctx.lineWidth = 4;
-  ctx.stroke();
+  // Symmetrical geometric track filigree & rune markers (8-fold symmetry)
+  const markers = 8;
+  for (let i = 0; i < markers; i++) {
+    const angle = (i * Math.PI * 2) / markers - Math.PI / 2;
+    const mx = CENTER_X + Math.cos(angle) * TRACK_MID_RADIUS;
+    const my = CENTER_Y + Math.sin(angle) * TRACK_MID_RADIUS;
 
-  // Inner gold-trimmed track border
-  ctx.beginPath();
-  ctx.arc(CENTER_X, CENTER_Y, TRACK_INNER_RADIUS, 0, Math.PI * 2);
-  ctx.strokeStyle = "#c9a449";
-  ctx.lineWidth = 4;
-  ctx.stroke();
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(angle + Math.PI / 2);
+
+    // Subtle diamond inlay on the track
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(9, 0);
+    ctx.lineTo(0, 14);
+    ctx.lineTo(-9, 0);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(130, 224, 255, 0.14)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(218, 178, 72, 0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // Subtle inner & outer lane accent rings
+  [TRACK_INNER_RADIUS + 18, TRACK_OUTER_RADIUS - 18].forEach((r) => {
+    ctx.beginPath();
+    ctx.arc(CENTER_X, CENTER_Y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(140, 220, 255, 0.16)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
 
   // Dashed center lane guide
   ctx.save();
-  ctx.setLineDash([18, 16]);
+  ctx.setLineDash([20, 16]);
   ctx.beginPath();
   ctx.arc(CENTER_X, CENTER_Y, TRACK_MID_RADIUS, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(235, 215, 160, 0.35)";
+  ctx.strokeStyle = "rgba(240, 218, 158, 0.42)";
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.restore();
 
-  // Simple start/finish line at the top of the track
+  // Glowing outer track border
   ctx.save();
-  ctx.strokeStyle = "rgba(245, 226, 170, 0.8)";
+  ctx.shadowColor = `rgba(110, 220, 255, ${0.55 * borderGlowPulse})`;
+  ctx.shadowBlur = 16;
+  ctx.beginPath();
+  ctx.arc(CENTER_X, CENTER_Y, TRACK_OUTER_RADIUS, 0, Math.PI * 2);
+  ctx.strokeStyle = "#d8b45a";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
+
+  // Glowing inner track border
+  ctx.save();
+  ctx.shadowColor = `rgba(176, 118, 255, ${0.55 * borderGlowPulse})`;
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(CENTER_X, CENTER_Y, TRACK_INNER_RADIUS, 0, Math.PI * 2);
+  ctx.strokeStyle = "#d8b45a";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
+
+  // Ornate start/finish gate at the top of the track
+  ctx.save();
+  ctx.shadowColor = "rgba(140, 232, 255, 0.7)";
+  ctx.shadowBlur = 10;
+  ctx.strokeStyle = "#f7e6b2";
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(CENTER_X, CENTER_Y - TRACK_OUTER_RADIUS + 4);
@@ -198,57 +385,110 @@ function drawRacingTrack() {
 }
 
 /**
- * Draws the central crystal decoration at the heart of the arena.
+ * Draws glowing symmetry shards arranged symmetrically around the track.
+ */
+function drawSymmetryShards() {
+  const shardCount = 8;
+  const outerShardRadius = TRACK_OUTER_RADIUS + 34;
+
+  for (let i = 0; i < shardCount; i++) {
+    const angle = (i * Math.PI * 2) / shardCount - Math.PI / 2;
+    const bob = Math.sin(gameState.elapsedTime * 2.2 + i * 0.8) * 4;
+    const sx = CENTER_X + Math.cos(angle) * (outerShardRadius + bob);
+    const sy = CENTER_Y + Math.sin(angle) * (outerShardRadius + bob);
+
+    const isCyan = i % 2 === 0;
+    const glowColor = isCyan
+      ? "rgba(110, 228, 255, 0.65)"
+      : "rgba(186, 122, 255, 0.65)";
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(angle + Math.PI / 2);
+
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 14;
+
+    // Left crystal facet
+    ctx.beginPath();
+    ctx.moveTo(0, -16);
+    ctx.lineTo(-8, 0);
+    ctx.lineTo(0, 12);
+    ctx.closePath();
+    ctx.fillStyle = isCyan ? "#8be8ff" : "#caa2ff";
+    ctx.fill();
+
+    // Right crystal facet
+    ctx.beginPath();
+    ctx.moveTo(0, -16);
+    ctx.lineTo(8, 0);
+    ctx.lineTo(0, 12);
+    ctx.closePath();
+    ctx.fillStyle = isCyan ? "#3ca8dc" : "#7c50c8";
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws the central crystal decoration with glowing aura and orbiting micro-shards.
  */
 function drawCentralCrystal() {
   const pulse = 1 + Math.sin(gameState.elapsedTime * 2.2) * 0.05;
-  const rotation = gameState.elapsedTime * 0.18;
+  const rotation = gameState.elapsedTime * 0.2;
 
   ctx.save();
   ctx.translate(CENTER_X, CENTER_Y);
 
-  // Soft arcane glow behind the crystal
-  const glow = ctx.createRadialGradient(0, 0, 10, 0, 0, 115 * pulse);
-  glow.addColorStop(0, "rgba(130, 225, 255, 0.45)");
-  glow.addColorStop(0.5, "rgba(155, 92, 246, 0.22)");
+  // Multi-tone arcane aura
+  const glow = ctx.createRadialGradient(0, 0, 12, 0, 0, 130 * pulse);
+  glow.addColorStop(0, "rgba(140, 232, 255, 0.50)");
+  glow.addColorStop(0.45, "rgba(155, 92, 246, 0.26)");
+  glow.addColorStop(0.75, "rgba(218, 175, 64, 0.12)");
   glow.addColorStop(1, "rgba(0, 0, 0, 0)");
 
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(0, 0, 115 * pulse, 0, Math.PI * 2);
+  ctx.arc(0, 0, 130 * pulse, 0, Math.PI * 2);
   ctx.fill();
 
-  // Decorative ornate pedestal ring
+  // Ornate golden pedestal rings
   ctx.beginPath();
-  ctx.arc(0, 0, 88, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(18, 14, 30, 0.9)";
+  ctx.arc(0, 0, 92, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(16, 12, 28, 0.92)";
   ctx.fill();
-  ctx.strokeStyle = "rgba(201, 164, 73, 0.65)";
+  ctx.strokeStyle = "rgba(216, 180, 90, 0.72)";
   ctx.lineWidth = 3;
   ctx.stroke();
 
-  // Rotating outer crystal shards (8-point star)
+  ctx.beginPath();
+  ctx.arc(0, 0, 76, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(130, 224, 255, 0.35)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Rotating 8-point faceted crystal star
+  ctx.save();
   ctx.rotate(rotation);
   const points = 8;
   for (let i = 0; i < points; i++) {
     const angle = (i * Math.PI * 2) / points;
     const isMajor = i % 2 === 0;
-    const length = (isMajor ? 66 : 46) * pulse;
+    const length = (isMajor ? 68 : 48) * pulse;
     const width = isMajor ? 16 : 11;
 
     ctx.save();
     ctx.rotate(angle);
 
-    // Left facet
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(-width, -length * 0.38);
     ctx.lineTo(0, -length);
     ctx.closePath();
-    ctx.fillStyle = isMajor ? "#7be3ff" : "#b892ff";
+    ctx.fillStyle = isMajor ? "#82e8ff" : "#c09aff";
     ctx.fill();
 
-    // Right facet
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(width, -length * 0.38);
@@ -259,6 +499,27 @@ function drawCentralCrystal() {
 
     ctx.restore();
   }
+  ctx.restore();
+
+  // Orbiting micro-shards around the central crystal
+  for (let i = 0; i < 4; i++) {
+    const orbitAngle = -rotation * 1.6 + (i * Math.PI) / 2;
+    const ox = Math.cos(orbitAngle) * 108;
+    const oy = Math.sin(orbitAngle) * 108;
+
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(orbitAngle + Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(5, 0);
+    ctx.lineTo(0, 7);
+    ctx.lineTo(-5, 0);
+    ctx.closePath();
+    ctx.fillStyle = i % 2 === 0 ? "#8ce8ff" : "#f5cf70";
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Bright central gem core
   ctx.beginPath();
@@ -267,7 +528,7 @@ function drawCentralCrystal() {
   ctx.lineTo(0, 22 * pulse);
   ctx.lineTo(-18 * pulse, 0);
   ctx.closePath();
-  ctx.fillStyle = "#e8fbff";
+  ctx.fillStyle = "#ebfcff";
   ctx.fill();
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 1.5;
@@ -277,53 +538,209 @@ function drawCentralCrystal() {
 }
 
 /**
- * Draws a simple HUD showing the game title, score, and level.
+ * Draws decorative carillon bells and glowing musical symbols around the rose window.
  */
-function drawHUD() {
+function drawMusicalDecorations() {
+  // 4 symmetrical carillon bells at intercardinal positions outside the track
+  const bellAngles = [
+    -Math.PI / 4,
+    Math.PI / 4,
+    (3 * Math.PI) / 4,
+    (-3 * Math.PI) / 4,
+  ];
+  const bellRadius = TRACK_OUTER_RADIUS + 92;
+
+  bellAngles.forEach((angle, idx) => {
+    const bx = CENTER_X + Math.cos(angle) * bellRadius;
+    const by = CENTER_Y + Math.sin(angle) * bellRadius;
+    const sway = Math.sin(gameState.elapsedTime * 1.8 + idx) * 0.08;
+
+    drawCarillonBell(bx, by, sway);
+  });
+
+  // Glowing musical symbols arranged symmetrically around the outer arc
+  const musicSymbols = [
+    { symbol: "♪", angle: -Math.PI / 2 - 0.32, color: "#8ce8ff" },
+    { symbol: "♫", angle: -Math.PI / 2 + 0.32, color: "#f3cf72" },
+    { symbol: "𝄞", angle: Math.PI / 2 - 0.32, color: "#f3cf72" },
+    { symbol: "♫", angle: Math.PI / 2 + 0.32, color: "#8ce8ff" },
+    { symbol: "♪", angle: 0, color: "#c39eff" },
+    { symbol: "♪", angle: Math.PI, color: "#c39eff" },
+  ];
+
   ctx.save();
-
-  // Left HUD panel: Game Title
-  drawHudPanel(24, 20, 380, 52);
-  ctx.fillStyle = "#f2dfb0";
-  ctx.font = "bold 22px Georgia, serif";
-  ctx.textAlign = "left";
+  ctx.font = "28px Georgia, serif";
+  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(gameState.title.toUpperCase(), 42, 46);
 
-  // Right HUD panel: Score and Level
-  drawHudPanel(LOGICAL_WIDTH - 294, 20, 270, 52);
-  ctx.font = "bold 20px Georgia, serif";
-  ctx.fillStyle = "#e6edf7";
-  ctx.textAlign = "left";
-  ctx.fillText(`Score: ${gameState.score}`, LOGICAL_WIDTH - 274, 46);
+  musicSymbols.forEach((item, idx) => {
+    const floatOffset = Math.sin(gameState.elapsedTime * 2 + idx) * 4;
+    const r = TRACK_OUTER_RADIUS + 68 + floatOffset;
+    const x = CENTER_X + Math.cos(item.angle) * r;
+    const y = CENTER_Y + Math.sin(item.angle) * r;
 
-  ctx.fillStyle = "#8ce4ff";
-  ctx.textAlign = "right";
-  ctx.fillText(`Level: ${gameState.level}`, LOGICAL_WIDTH - 42, 46);
+    ctx.shadowColor = item.color;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = item.color;
+    ctx.fillText(item.symbol, x, y);
+  });
 
   ctx.restore();
 }
 
 /**
- * Helper to draw a dark fantasy translucent HUD panel.
+ * Helper to draw a stylized golden carillon bell.
+ */
+function drawCarillonBell(x, y, swayAngle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(swayAngle);
+
+  ctx.shadowColor = "rgba(240, 196, 86, 0.55)";
+  ctx.shadowBlur = 14;
+
+  // Bell crown / loop
+  ctx.beginPath();
+  ctx.arc(0, -16, 4, 0, Math.PI * 2);
+  ctx.strokeStyle = "#f2d27a";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Bell body
+  ctx.beginPath();
+  ctx.moveTo(-6, -12);
+  ctx.quadraticCurveTo(-10, 2, -15, 10);
+  ctx.lineTo(15, 10);
+  ctx.quadraticCurveTo(10, 2, 6, -12);
+  ctx.closePath();
+
+  const bellGrad = ctx.createLinearGradient(-14, -12, 14, 10);
+  bellGrad.addColorStop(0, "#f5d77f");
+  bellGrad.addColorStop(0.5, "#c89636");
+  bellGrad.addColorStop(1, "#8d631e");
+  ctx.fillStyle = bellGrad;
+  ctx.fill();
+  ctx.strokeStyle = "#fae4a2";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Bell clapper
+  ctx.beginPath();
+  ctx.arc(0, 13, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = "#8ce8ff";
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Draws the professional Phase 2 HUD: Title, Level, Score, Timer, and Lives.
+ */
+function drawHUD() {
+  ctx.save();
+
+  // --- Left HUD Panel: Game Title & Level ---
+  drawHudPanel(22, 20, 326, 76);
+
+  ctx.fillStyle = "#f4dfac";
+  ctx.font = "bold 18px Georgia, serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(gameState.title, 40, 44);
+
+  ctx.fillStyle = "#8ce8ff";
+  ctx.font = "bold 16px Georgia, serif";
+  ctx.fillText(`Level: ${gameState.level}`, 40, 72);
+
+  // --- Right HUD Panel: Score, Timer & Lives ---
+  drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 76);
+
+  ctx.font = "bold 17px Georgia, serif";
+  ctx.fillStyle = "#eef4fc";
+  ctx.textAlign = "left";
+  ctx.fillText(`Score: ${gameState.score}`, LOGICAL_WIDTH - 308, 44);
+
+  ctx.fillStyle = "#f3cf72";
+  ctx.textAlign = "right";
+  ctx.fillText(`Time: ${formatTime(gameState.elapsedTime)}`, LOGICAL_WIDTH - 42, 44);
+
+  // Lives label + 3 glowing crystal pips
+  ctx.fillStyle = "#d9c8ff";
+  ctx.textAlign = "left";
+  ctx.fillText(`Lives: ${gameState.lives}`, LOGICAL_WIDTH - 308, 73);
+
+  for (let i = 0; i < gameState.lives; i++) {
+    drawLifeShardPip(LOGICAL_WIDTH - 208 + i * 24, 73);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Formats seconds as MM:SS for the HUD timer.
+ */
+function formatTime(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.floor(totalSeconds % 60);
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+/**
+ * Draws a small glowing shard pip representing a life in the HUD.
+ */
+function drawLifeShardPip(x, y) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.shadowColor = "rgba(140, 232, 255, 0.8)";
+  ctx.shadowBlur = 8;
+
+  ctx.beginPath();
+  ctx.moveTo(0, -8);
+  ctx.lineTo(6, 0);
+  ctx.lineTo(0, 8);
+  ctx.lineTo(-6, 0);
+  ctx.closePath();
+  ctx.fillStyle = "#8ce8ff";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Helper to draw an ornate dark-fantasy translucent HUD panel.
  */
 function drawHudPanel(x, y, width, height) {
-  ctx.fillStyle = "rgba(12, 10, 22, 0.78)";
-  ctx.strokeStyle = "rgba(201, 164, 73, 0.55)";
+  ctx.save();
+  ctx.fillStyle = "rgba(11, 9, 22, 0.82)";
+  ctx.strokeStyle = "rgba(216, 178, 86, 0.65)";
   ctx.lineWidth = 2;
 
   ctx.beginPath();
-  ctx.roundRect(x, y, width, height, 8);
+  ctx.roundRect(x, y, width, height, 10);
   ctx.fill();
   ctx.stroke();
+
+  // Subtle inner highlight
+  ctx.strokeStyle = "rgba(140, 224, 255, 0.16)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x + 3, y + 3, width - 6, height - 6, 8);
+  ctx.stroke();
+  ctx.restore();
 }
 
-// --- 6. Render & Main Game Loop ---------------------------------------------
+// --- 7. Render & Main Game Loop ---------------------------------------------
 function render() {
   ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
   drawStainedGlassBackground();
+  drawParticles();
+  drawMusicalDecorations();
   drawRacingTrack();
+  drawSymmetryShards();
   drawCentralCrystal();
   drawHUD();
 }

@@ -29,9 +29,11 @@ body {
   width: min(100vw, calc(100vh * 16 / 9));
   height: min(100vh, calc(100vw * 9 / 16));
   display: block;
-  border: 2px solid rgba(212, 175, 55, 0.35);
+  border: 2px solid rgba(212, 175, 55, 0.45);
+  border-radius: 6px;
   box-shadow:
-    0 0 40px rgba(88, 44, 160, 0.35),
-    0 0 80px rgba(0, 0, 0, 0.85);
+    0 0 32px rgba(96, 56, 180, 0.42),
+    0 0 72px rgba(38, 130, 190, 0.2),
+    0 0 90px rgba(0, 0, 0, 0.9);
   background-color: #090712;
 }
