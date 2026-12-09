@@ -2724,6 +2724,9 @@ function drawHUD() {
     ctx.fillStyle = "#d9c8ff";
     ctx.fillText(`CP: ${crystalPayload.checkpointIndex}/3`, 330, 102);
     ctx.textAlign = "left";
+
+    // Phase 16/17 Beam Balance Meter below Left HUD panel
+    drawBalanceMeter();
   }
 
   // --- Right HUD Panel: Score, Timer, Lives, Speed & Gate Progress ---
@@ -3169,12 +3172,14 @@ function drawFinishLine() {
  * Draws the three visually distinct Phase 8 moving obstacle types.
  */
 function drawObstacles() {
-  const isDual = Boolean(LEVEL_CONFIGS[gameState.level]?.dualLane);
+  const levelCfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
+  const isDual = Boolean(levelCfg.dualLane);
+  const showApproachWarn = isDual || Boolean(levelCfg.hasCrystalPayload);
   const warnPulse = 0.65 + 0.35 * Math.sin(gameState.elapsedTime * 8);
 
   for (const obs of obstacles) {
-    // Clear approaching-obstacle warning indicator in Level 3 active lane
-    if (isDual && obs.lane === dualLaneState.activeLane) {
+    // Clear approaching-obstacle warning indicator in Level 3 active lane & Level 4
+    if (showApproachWarn && (!isDual || obs.lane === dualLaneState.activeLane)) {
       const distToPlayer = Math.hypot(player.x - obs.x, player.y - obs.y);
       if (distToPlayer < 155) {
         ctx.save();
@@ -3426,7 +3431,7 @@ function drawEndScreen() {
     ctx.font = "16px Georgia, serif";
     ctx.fillStyle = "#d8f8f2";
     const introLine = cfg.hasCrystalPayload
-      ? "Transport the Crystal Payload  •  Reach Checkpoints Safely"
+      ? "Balance the Crystal Beam (Z/C)  •  Dodge Obstacles & Hit Checkpoints"
       : cfg.dualLane
       ? "Dual-Lane Circuit  •  Press Q / Tab / Shift to Switch Lanes"
       : `${cfg.sequenceLength}-Note Sequence  •  Brisker Timing  •  Faster Obstacles`;
@@ -3444,7 +3449,7 @@ function drawEndScreen() {
   if (isLevel3Ready) {
     ctx.font = "bold 30px Georgia, serif";
     ctx.fillStyle = "#f7e2a4";
-    ctx.fillText("LEVEL 3 PREPARED", CENTER_X, cardY + 56);
+    ctx.fillText("LEVEL 5 PREPARED", CENTER_X, cardY + 56);
 
     ctx.font = "18px Georgia, serif";
     ctx.fillStyle = "#8ce8ff";
@@ -3457,7 +3462,7 @@ function drawEndScreen() {
     ctx.font = "bold 18px Georgia, serif";
     ctx.fillStyle = "#ffffff";
     ctx.fillText(
-      `Total Score: ${gameState.score}   |   Levels Cleared: ${gameState.completedLevels.join(" & ") || "1 & 2"}`,
+      `Total Score: ${gameState.score}   |   Levels Cleared: ${gameState.completedLevels.join(", ") || "1–4"}`,
       CENTER_X,
       cardY + 148
     );
@@ -3507,7 +3512,7 @@ function drawEndScreen() {
         ? "Next Level (Level 3)"
         : gameState.level === 3
         ? "Next Level (Level 4)"
-        : "Continue",
+        : "Next Level (Prepare Level 5)",
       "#f3cf72"
     );
     drawModalButton(restartButton, `Restart Level ${gameState.level}`, "#8ce8ff");
@@ -3587,8 +3592,30 @@ function drawCrystalPayload() {
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Floating, rotating crystal payload
+  // Floating, rotating crystal payload on a visible tilting Balancing Beam
+  const beamAngle = crystalPayload.tilt * 0.55;
+  const beamDeg = Math.round(crystalPayload.tilt * 32);
   ctx.translate(crystalPayload.x, cy);
+
+  // Balancing Beam
+  ctx.save();
+  ctx.rotate(beamAngle);
+  ctx.shadowColor = crystalPayload.status === "CRITICAL"
+    ? "rgba(255, 92, 120, 0.9)"
+    : "rgba(245, 207, 112, 0.8)";
+  ctx.shadowBlur = 10;
+
+  ctx.fillStyle = "#261b3d";
+  ctx.strokeStyle = crystalPayload.status === "CRITICAL" ? "#ff6b86" : "#f3cf72";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(-27, 8, 54, 7, 3);
+  ctx.fill();
+  ctx.stroke();
+
+  // Crystal sliding on the beam based on tilt
+  const crystalOffsetX = crystalPayload.tilt * 16;
+  ctx.translate(crystalOffsetX, -2);
   ctx.rotate(crystalPayload.rotation);
   const auraColor = crystalPayload.status === "STABLE"
     ? "rgba(130, 232, 255, 0.9)"
@@ -3613,6 +3640,83 @@ function drawCrystalPayload() {
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 1.5;
   ctx.stroke();
+  ctx.restore();
+
+  // Subtle unstable warning ring around beam when wobbling/critical
+  if (crystalPayload.status !== "STABLE") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 30, 0, Math.PI * 2);
+    ctx.strokeStyle = crystalPayload.status === "CRITICAL"
+      ? "rgba(255, 92, 120, 0.75)"
+      : "rgba(245, 207, 112, 0.55)";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+  void beamDeg;
+}
+
+/**
+ * Draws the Level 4 Beam Balance Meter & Beam Angle on the HUD.
+ */
+function drawBalanceMeter() {
+  const px = 22;
+  const py = 136;
+  const pw = 326;
+  const ph = 54;
+  drawHudPanel(px, py, pw, ph);
+
+  const beamDeg = Math.round(crystalPayload.tilt * 32);
+  const sign = beamDeg > 0 ? "+" : "";
+
+  ctx.save();
+  ctx.font = "bold 12px Georgia, serif";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#f4dfac";
+  ctx.fillText(`BEAM BALANCE (Z/C)  |  ${sign}${beamDeg}°`, px + 16, py + 17);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = crystalPayload.status === "STABLE"
+    ? "#8ce8ff"
+    : crystalPayload.status === "WOBBLING"
+    ? "#f3cf72"
+    : "#ff8da1";
+  ctx.fillText(crystalPayload.status, px + pw - 16, py + 17);
+
+  // Meter bar
+  const bx = px + 16;
+  const by = py + 31;
+  const bw = pw - 32;
+  const bh = 12;
+
+  ctx.fillStyle = "rgba(18, 14, 34, 0.9)";
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 4);
+  ctx.fill();
+
+  // Safe centered balance zone [-0.55..0.55] -> [0.225..0.775]
+  ctx.fillStyle = "rgba(94, 230, 208, 0.30)";
+  ctx.fillRect(bx + bw * 0.225, by + 1, bw * 0.55, bh - 2);
+
+  ctx.strokeStyle = "rgba(216, 178, 86, 0.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 4);
+  ctx.stroke();
+
+  // Moving tilt needle
+  const norm = (crystalPayload.tilt + 1) / 2; // 0..1
+  const nx = bx + norm * bw;
+  ctx.fillStyle = crystalPayload.status === "CRITICAL"
+    ? "#ff8da1"
+    : crystalPayload.status === "WOBBLING"
+    ? "#ffe58f"
+    : "#8ce8ff";
+  ctx.beginPath();
+  ctx.roundRect(nx - 4, by - 2, 8, bh + 4, 3);
+  ctx.fill();
 
   ctx.restore();
 }
