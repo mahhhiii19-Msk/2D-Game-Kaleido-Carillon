@@ -50,8 +50,53 @@ backgroundCanvas.width = LOGICAL_WIDTH;
 backgroundCanvas.height = LOGICAL_HEIGHT;
 const bgCtx = backgroundCanvas.getContext("2d");
 
-// --- 3. Game State ----------------------------------------------------------
+// --- 3. Game State & Level Configurations -----------------------------------
 const LEVEL_1_TIME_LIMIT = 60;
+
+const LEVEL_CONFIGS = {
+  1: {
+    name: "SYMMETRY-SHARD CARILLON",
+    subtitle: "The First Acoustic Gate",
+    timeLimit: 60,
+    sequenceLength: 3,
+    timingSpeed: 0.85,
+    obstacleSpeedMultiplier: 1.0,
+    glassPalette: [
+      "rgba(122, 48, 184, 0.40)",
+      "rgba(42, 92, 196, 0.38)",
+      "rgba(36, 168, 198, 0.32)",
+      "rgba(202, 156, 54, 0.28)",
+    ],
+    bgCenter: "#241644",
+    bgMid: "#120d26",
+    bgEdge: "#05040a",
+    trackInner: "#151328",
+    trackMid: "#23203d",
+    trackOuter: "#141225",
+    trackBorder: "#d8b45a",
+  },
+  2: {
+    name: "HARMONIC RACEWAY",
+    subtitle: "Emerald Sanctuary of Four Chimes",
+    timeLimit: 75,
+    sequenceLength: 4,
+    timingSpeed: 1.02,
+    obstacleSpeedMultiplier: 1.25,
+    glassPalette: [
+      "rgba(22, 152, 134, 0.40)",
+      "rgba(38, 128, 204, 0.38)",
+      "rgba(218, 148, 42, 0.34)",
+      "rgba(156, 44, 108, 0.32)",
+    ],
+    bgCenter: "#0f2d2e",
+    bgMid: "#091b22",
+    bgEdge: "#040a0e",
+    trackInner: "#102429",
+    trackMid: "#19363d",
+    trackOuter: "#0e2024",
+    trackBorder: "#5ee6d0",
+  },
+};
 
 const gameState = {
   title: "SYMMETRY-SHARD CARILLON",
@@ -60,8 +105,9 @@ const gameState = {
   lives: 3,
   elapsedTime: 0,
   timeRemaining: LEVEL_1_TIME_LIMIT,
-  status: "playing", // "playing" | "won" | "gameover"
+  status: "playing", // "playing" | "intro" | "won" | "gameover" | "level3_ready"
   gameOverReason: "",
+  completedLevels: [],
 };
 
 // --- 3a. Acoustic Gate & Finish Line State (Phase 5 & 9) --------------------
@@ -88,6 +134,14 @@ const restartButton = {
   y: CENTER_Y + 76,
   width: 240,
   height: 48,
+  hovered: false,
+};
+
+const nextLevelButton = {
+  x: CENTER_X - 120,
+  y: CENTER_Y + 20,
+  width: 240,
+  height: 46,
   hovered: false,
 };
 
@@ -404,9 +458,10 @@ let obstacles = createObstacles();
 updateObstacles(0);
 
 function generateHarmonicSequence() {
+  const cfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
   const pool = shards.map((s) => s.id);
   const seq = [];
-  while (seq.length < 3) {
+  while (seq.length < cfg.sequenceLength) {
     const idx = Math.floor(Math.random() * pool.length);
     seq.push(pool.splice(idx, 1)[0]);
   }
@@ -502,21 +557,26 @@ function findNearestShardToPlayer() {
   return nearest;
 }
 
-function isPointInRestartButton(lx, ly) {
+function isPointInButton(lx, ly, btn) {
   return (
-    lx >= restartButton.x &&
-    lx <= restartButton.x + restartButton.width &&
-    ly >= restartButton.y &&
-    ly <= restartButton.y + restartButton.height
+    lx >= btn.x &&
+    lx <= btn.x + btn.width &&
+    ly >= btn.y &&
+    ly <= btn.y + btn.height
   );
 }
 
-function restartLevel1() {
-  gameState.status = "playing";
-  gameState.score = 0;
+function startLevel(levelNum, initialStatus = "playing", resetScore = false) {
+  const cfg = LEVEL_CONFIGS[levelNum] || LEVEL_CONFIGS[1];
+  gameState.level = levelNum;
+  gameState.status = initialStatus;
+  if (resetScore) {
+    gameState.score = 0;
+    gameState.completedLevels = [];
+  }
   gameState.lives = 3;
   gameState.elapsedTime = 0;
-  gameState.timeRemaining = LEVEL_1_TIME_LIMIT;
+  gameState.timeRemaining = cfg.timeLimit;
   gameState.gameOverReason = "";
 
   player.x = CENTER_X + 36;
@@ -547,25 +607,35 @@ function restartLevel1() {
   noteRipples.length = 0;
   timingMeter.cursor = 0.5;
   timingMeter.direction = 1;
+  timingMeter.speed = cfg.timingSpeed;
   timingMeter.lastRating = "";
   timingMeter.ratingTimer = 0;
-  harmonicState.feedbackText = "Play the 3-note sequence (Click or 1-8)";
+  harmonicState.feedbackText = `Play the ${cfg.sequenceLength}-note sequence (Click or 1-8)`;
   harmonicState.feedbackType = "info";
   harmonicState.feedbackTimer = 0;
   generateHarmonicSequence();
+  buildStaticRoseWindow(bgCtx, cfg);
+}
+
+function restartLevel1() {
+  startLevel(1, "playing", true);
 }
 
 canvas.addEventListener("mousemove", (e) => {
   const pos = screenToLogical(e.clientX, e.clientY);
 
   if (gameState.status !== "playing") {
-    restartButton.hovered = isPointInRestartButton(pos.x, pos.y);
+    restartButton.hovered = isPointInButton(pos.x, pos.y, restartButton);
+    nextLevelButton.hovered =
+      gameState.status === "won" && isPointInButton(pos.x, pos.y, nextLevelButton);
     for (const shard of shards) shard.hovered = false;
-    canvas.style.cursor = restartButton.hovered ? "pointer" : "default";
+    canvas.style.cursor =
+      restartButton.hovered || nextLevelButton.hovered ? "pointer" : "default";
     return;
   }
 
   restartButton.hovered = false;
+  nextLevelButton.hovered = false;
   const hit = findShardAtPoint(pos.x, pos.y);
   for (const shard of shards) {
     shard.hovered = shard === hit;
@@ -576,9 +646,35 @@ canvas.addEventListener("mousemove", (e) => {
 canvas.addEventListener("click", (e) => {
   const pos = screenToLogical(e.clientX, e.clientY);
 
-  if (gameState.status !== "playing") {
-    if (isPointInRestartButton(pos.x, pos.y)) {
-      restartLevel1();
+  if (gameState.status === "intro") {
+    if (isPointInButton(pos.x, pos.y, restartButton)) {
+      gameState.status = "playing";
+    }
+    return;
+  }
+
+  if (gameState.status === "won") {
+    if (isPointInButton(pos.x, pos.y, nextLevelButton)) {
+      if (gameState.level === 1) {
+        startLevel(2, "intro", false);
+      } else {
+        gameState.status = "level3_ready";
+      }
+      return;
+    }
+    if (isPointInButton(pos.x, pos.y, restartButton)) {
+      startLevel(gameState.level, "playing", gameState.level === 1);
+    }
+    return;
+  }
+
+  if (gameState.status === "gameover" || gameState.status === "level3_ready") {
+    if (isPointInButton(pos.x, pos.y, restartButton)) {
+      if (gameState.status === "level3_ready") {
+        startLevel(1, "playing", true);
+      } else {
+        startLevel(gameState.level, "playing", gameState.level === 1);
+      }
     }
     return;
   }
@@ -592,9 +688,34 @@ canvas.addEventListener("click", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
 
-  if (gameState.status !== "playing") {
+  if (gameState.status === "intro") {
+    if (e.key === "Enter" || e.key === " ") {
+      if (e.key === " ") e.preventDefault();
+      gameState.status = "playing";
+    }
+    return;
+  }
+
+  if (gameState.status === "won") {
+    if (e.key === "Enter" || e.key.toLowerCase() === "n") {
+      if (gameState.level === 1) {
+        startLevel(2, "intro", false);
+      } else {
+        gameState.status = "level3_ready";
+      }
+    } else if (e.key.toLowerCase() === "r") {
+      startLevel(gameState.level, "playing", gameState.level === 1);
+    }
+    return;
+  }
+
+  if (gameState.status === "gameover" || gameState.status === "level3_ready") {
     if (e.key.toLowerCase() === "r" || e.key === "Enter") {
-      restartLevel1();
+      if (gameState.status === "level3_ready") {
+        startLevel(1, "playing", true);
+      } else {
+        startLevel(gameState.level, "playing", gameState.level === 1);
+      }
     }
     return;
   }
@@ -638,8 +759,8 @@ function createParticles(count) {
  * Pre-renders the intricate dark-fantasy stained-glass rose-window architecture
  * onto an offscreen canvas for smooth rendering performance.
  */
-function buildStaticRoseWindow(targetCtx) {
-  // Deep obsidian-indigo backdrop
+function buildStaticRoseWindow(targetCtx, levelConfig = LEVEL_CONFIGS[1]) {
+  // Deep obsidian-indigo or emerald-teal backdrop per level
   const bgGradient = targetCtx.createRadialGradient(
     CENTER_X,
     CENTER_Y,
@@ -648,13 +769,14 @@ function buildStaticRoseWindow(targetCtx) {
     CENTER_Y,
     LOGICAL_WIDTH * 0.68
   );
-  bgGradient.addColorStop(0, "#241644");
-  bgGradient.addColorStop(0.45, "#120d26");
-  bgGradient.addColorStop(1, "#05040a");
+  bgGradient.addColorStop(0, levelConfig.bgCenter);
+  bgGradient.addColorStop(0.45, levelConfig.bgMid);
+  bgGradient.addColorStop(1, levelConfig.bgEdge);
 
   targetCtx.fillStyle = bgGradient;
   targetCtx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
+  const palette = levelConfig.glassPalette || GLASS_PALETTE;
   const angleStep = (Math.PI * 2) / ROSE_SEGMENTS;
   const ringRadii = [110, 195, 315, 435, 560, 700];
 
@@ -676,8 +798,8 @@ function buildStaticRoseWindow(targetCtx) {
       }
       targetCtx.closePath();
 
-      const colorIndex = (i + r) % GLASS_PALETTE.length;
-      targetCtx.fillStyle = GLASS_PALETTE[colorIndex];
+      const colorIndex = (i + r) % palette.length;
+      targetCtx.fillStyle = palette[colorIndex];
       targetCtx.fill();
 
       // Lead-came outline
@@ -777,7 +899,9 @@ function update(deltaTime) {
  * Animates the three types of moving obstacles in predictable patterns along the track.
  */
 function updateObstacles(deltaTime) {
-  const t = gameState.elapsedTime;
+  const cfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
+  const speedMult = cfg.obstacleSpeedMultiplier || 1;
+  const t = gameState.elapsedTime * speedMult;
   for (const obs of obstacles) {
     if (obs.hitFlash > 0) {
       obs.hitFlash = Math.max(0, obs.hitFlash - deltaTime * 2.5);
@@ -787,7 +911,7 @@ function updateObstacles(deltaTime) {
       obs.orbitRadius = TRACK_MID_RADIUS + Math.sin(t * 2.0 + obs.phase) * 40;
       obs.angle = obs.baseAngle;
     } else if (obs.type === "orbiter") {
-      obs.angle += obs.angularSpeed * deltaTime;
+      obs.angle += obs.angularSpeed * speedMult * deltaTime;
     } else if (obs.type === "pulse") {
       obs.angle = obs.baseAngle + Math.sin(t * 0.9 + obs.phase) * 0.42;
       obs.orbitRadius = TRACK_MID_RADIUS + Math.cos(t * 1.8 + obs.phase) * 32;
@@ -884,6 +1008,9 @@ function checkLevel1Completion() {
   ) {
     const timeBonus = Math.round(gameState.timeRemaining * 10);
     gameState.score += 500 + timeBonus;
+    if (!gameState.completedLevels.includes(gameState.level)) {
+      gameState.completedLevels.push(gameState.level);
+    }
     gameState.status = "won";
   }
 }
@@ -1219,9 +1346,10 @@ function drawParticles() {
  * Draws the large circular racing track with glowing borders and symmetrical inlays.
  */
 function drawRacingTrack() {
+  const cfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
   const borderGlowPulse = 0.75 + 0.25 * Math.sin(gameState.elapsedTime * 2.4);
 
-  // Track surface (high-contrast obsidian-slate ring so it stays clearly visible)
+  // Track surface (high-contrast obsidian-slate or emerald-slate ring)
   ctx.beginPath();
   ctx.arc(CENTER_X, CENTER_Y, TRACK_OUTER_RADIUS, 0, Math.PI * 2);
   ctx.arc(CENTER_X, CENTER_Y, TRACK_INNER_RADIUS, 0, Math.PI * 2, true);
@@ -1235,9 +1363,9 @@ function drawRacingTrack() {
     CENTER_Y,
     TRACK_OUTER_RADIUS
   );
-  trackGradient.addColorStop(0, "#151328");
-  trackGradient.addColorStop(0.5, "#23203d");
-  trackGradient.addColorStop(1, "#141225");
+  trackGradient.addColorStop(0, cfg.trackInner);
+  trackGradient.addColorStop(0.5, cfg.trackMid);
+  trackGradient.addColorStop(1, cfg.trackOuter);
 
   ctx.fillStyle = trackGradient;
   ctx.fill();
@@ -1764,8 +1892,12 @@ function drawHUD() {
   ctx.fillText(gameState.title, 40, 44);
 
   ctx.fillStyle = "#8ce8ff";
-  ctx.font = "bold 16px Georgia, serif";
-  ctx.fillText(`Level: ${gameState.level}`, 40, 72);
+  ctx.font = "bold 15px Georgia, serif";
+  const levelCfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
+  const levelLabel = gameState.level === 2
+    ? `Level: 2 — ${levelCfg.name}`
+    : `Level: ${gameState.level}`;
+  ctx.fillText(levelLabel, 40, 72);
 
   // --- Right HUD Panel: Score, Timer, Lives, Speed & Gate Progress ---
   drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 122);
@@ -1840,9 +1972,12 @@ function drawHUD() {
   ctx.textAlign = "right";
   ctx.fillText(`Notes: ${harmonicState.progress} / ${harmonicState.noteSequence.length}`, 330, LOGICAL_HEIGHT - 84);
 
-  // Draw the 3 required note slots
-  for (let i = 0; i < harmonicState.noteSequence.length; i++) {
-    const slotX = 40 + i * 96;
+  // Draw the 3 or 4 required note slots dynamically
+  const slotCount = harmonicState.noteSequence.length;
+  const slotW = slotCount >= 4 ? 66 : 82;
+  const slotStep = slotCount >= 4 ? 73 : 96;
+  for (let i = 0; i < slotCount; i++) {
+    const slotX = 40 + i * slotStep;
     const slotY = LOGICAL_HEIGHT - 64;
     const shardId = harmonicState.sequence[i];
     const noteName = harmonicState.noteSequence[i];
@@ -1862,14 +1997,14 @@ function drawHUD() {
     ctx.lineWidth = isCurrent ? 2 : 1.5;
 
     ctx.beginPath();
-    ctx.roundRect(slotX, slotY, 82, 30, 6);
+    ctx.roundRect(slotX, slotY, slotW, 30, 6);
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = "bold 15px Georgia, serif";
+    ctx.font = slotCount >= 4 ? "bold 13px Georgia, serif" : "bold 15px Georgia, serif";
     ctx.textAlign = "center";
     ctx.fillStyle = isCompleted ? "#ffe9a8" : isCurrent ? "#ffffff" : "#9aa8c7";
-    ctx.fillText(`${noteName} (#${shardId})`, slotX + 41, slotY + 15);
+    ctx.fillText(`${noteName}(#${shardId})`, slotX + slotW / 2, slotY + 15);
   }
 
   // --- Bottom-Right HUD Panel: Resonance Timing Meter (Phase 7) ---
@@ -2255,29 +2390,34 @@ function drawAcousticGate() {
 }
 
 /**
- * Draws the Victory or Game-Over overlay screen with a Restart Level 1 button.
+ * Draws the Level 2 Intro, Victory (Level 1/2), Game-Over, or Level 3 Ready overlay.
  */
 function drawEndScreen() {
   if (gameState.status === "playing") return;
 
+  const isIntro = gameState.status === "intro";
   const isWin = gameState.status === "won";
+  const isLevel3Ready = gameState.status === "level3_ready";
 
   ctx.save();
-  ctx.fillStyle = "rgba(5, 4, 12, 0.78)";
+  ctx.fillStyle = "rgba(5, 4, 12, 0.80)";
   ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-  // Center modal card
-  const cardW = 500;
-  const cardH = 290;
+  const cardW = 540;
+  const cardH = isWin ? 330 : 290;
   const cardX = CENTER_X - cardW / 2;
   const cardY = CENTER_Y - cardH / 2;
 
-  ctx.shadowColor = isWin
+  ctx.shadowColor = isIntro || isWin || isLevel3Ready
     ? "rgba(130, 232, 255, 0.55)"
     : "rgba(255, 92, 120, 0.5)";
   ctx.shadowBlur = 28;
-  ctx.fillStyle = "rgba(14, 11, 28, 0.95)";
-  ctx.strokeStyle = isWin ? "#f3cf72" : "#ff6b86";
+  ctx.fillStyle = "rgba(14, 11, 28, 0.96)";
+  ctx.strokeStyle = isIntro
+    ? "#5ee6d0"
+    : isWin || isLevel3Ready
+    ? "#f3cf72"
+    : "#ff6b86";
   ctx.lineWidth = 3;
 
   ctx.beginPath();
@@ -2286,18 +2426,75 @@ function drawEndScreen() {
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Title
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+
+  if (isIntro) {
+    const cfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[2];
+    ctx.font = "bold 18px Georgia, serif";
+    ctx.fillStyle = "#5ee6d0";
+    ctx.fillText(`ENTERING LEVEL ${gameState.level}`, CENTER_X, cardY + 46);
+
+    ctx.font = "bold 32px Georgia, serif";
+    ctx.fillStyle = "#f7e2a4";
+    ctx.fillText(cfg.name, CENTER_X, cardY + 88);
+
+    ctx.font = "17px Georgia, serif";
+    ctx.fillStyle = "#d8f8f2";
+    ctx.fillText(
+      `${cfg.sequenceLength}-Note Sequence  •  Brisker Timing  •  Faster Obstacles`,
+      CENTER_X,
+      cardY + 134
+    );
+
+    drawModalButton(restartButton, "Start Level 2", "#5ee6d0");
+
+    ctx.font = "13px Georgia, serif";
+    ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
+    ctx.fillText("Click button or press Enter / Space", CENTER_X, cardY + 266);
+    ctx.restore();
+    return;
+  }
+
+  if (isLevel3Ready) {
+    ctx.font = "bold 30px Georgia, serif";
+    ctx.fillStyle = "#f7e2a4";
+    ctx.fillText("LEVEL 3 PREPARED", CENTER_X, cardY + 56);
+
+    ctx.font = "18px Georgia, serif";
+    ctx.fillStyle = "#8ce8ff";
+    ctx.fillText(
+      "Grand Carillon Finale — Coming Soon!",
+      CENTER_X,
+      cardY + 102
+    );
+
+    ctx.font = "bold 18px Georgia, serif";
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(
+      `Total Score: ${gameState.score}   |   Levels Cleared: ${gameState.completedLevels.join(" & ") || "1 & 2"}`,
+      CENTER_X,
+      cardY + 148
+    );
+
+    drawModalButton(restartButton, "Replay From Level 1", "#8ce8ff");
+
+    ctx.font = "13px Georgia, serif";
+    ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
+    ctx.fillText("Click button or press R / Enter", CENTER_X, cardY + 266);
+    ctx.restore();
+    return;
+  }
+
+  // Victory or Game-Over title
   ctx.font = "bold 32px Georgia, serif";
   ctx.fillStyle = isWin ? "#f7e2a4" : "#ff8da1";
   ctx.fillText(
-    isWin ? "LEVEL 1 COMPLETED" : "GAME OVER",
+    isWin ? `LEVEL ${gameState.level} COMPLETED` : "GAME OVER",
     CENTER_X,
-    cardY + 58
+    cardY + 54
   );
 
-  // Subtitle / Reason
   ctx.font = "18px Georgia, serif";
   ctx.fillStyle = isWin ? "#8ce8ff" : "#e8d6ff";
   ctx.fillText(
@@ -2305,48 +2502,53 @@ function drawEndScreen() {
       ? "The Acoustic Gate Resonates in Harmony!"
       : gameState.gameOverReason || "Harmony Lost",
     CENTER_X,
-    cardY + 105
+    cardY + 96
   );
-
-  // Stats line
-  ctx.font = "bold 19px Georgia, serif";
-  ctx.fillStyle = "#ffffff";
-  ctx.fillText(
-    `Final Score: ${gameState.score}   |   Time Left: ${formatTime(Math.ceil(gameState.timeRemaining))}`,
-    CENTER_X,
-    cardY + 150
-  );
-
-  // Restart Level 1 Button
-  ctx.fillStyle = restartButton.hovered
-    ? "rgba(218, 178, 72, 0.35)"
-    : "rgba(130, 224, 255, 0.16)";
-  ctx.strokeStyle = restartButton.hovered ? "#ffe58f" : "#8ce8ff";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(
-    restartButton.x,
-    restartButton.y,
-    restartButton.width,
-    restartButton.height,
-    10
-  );
-  ctx.fill();
-  ctx.stroke();
 
   ctx.font = "bold 18px Georgia, serif";
   ctx.fillStyle = "#ffffff";
   ctx.fillText(
-    "Restart Level 1",
+    `Score: ${gameState.score}   |   Time Left: ${formatTime(Math.ceil(gameState.timeRemaining))}`,
     CENTER_X,
-    restartButton.y + restartButton.height / 2
+    cardY + 138
   );
 
-  ctx.font = "13px Georgia, serif";
-  ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
-  ctx.fillText("Click button or press R / Enter", CENTER_X, cardY + 266);
+  if (isWin) {
+    drawModalButton(
+      nextLevelButton,
+      gameState.level === 1 ? "Next Level (Level 2)" : "Next Level (Prepare Level 3)",
+      "#f3cf72"
+    );
+    drawModalButton(restartButton, `Restart Level ${gameState.level}`, "#8ce8ff");
+
+    ctx.font = "13px Georgia, serif";
+    ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
+    ctx.fillText("Press Enter / N for Next Level, or R to Restart", CENTER_X, cardY + 306);
+  } else {
+    drawModalButton(restartButton, `Restart Level ${gameState.level}`, "#8ce8ff");
+
+    ctx.font = "13px Georgia, serif";
+    ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
+    ctx.fillText("Click button or press R / Enter", CENTER_X, cardY + 266);
+  }
 
   ctx.restore();
+}
+
+function drawModalButton(btn, label, accentColor) {
+  ctx.fillStyle = btn.hovered
+    ? "rgba(218, 178, 72, 0.35)"
+    : "rgba(130, 224, 255, 0.16)";
+  ctx.strokeStyle = btn.hovered ? "#ffe58f" : accentColor;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(btn.x, btn.y, btn.width, btn.height, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "bold 17px Georgia, serif";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(label, btn.x + btn.width / 2, btn.y + btn.height / 2);
 }
 
 // --- 7. Render & Main Game Loop ---------------------------------------------
