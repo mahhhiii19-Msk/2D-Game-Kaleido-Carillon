@@ -62,6 +62,55 @@ const gameState = {
 let lastTimestamp = 0;
 const particles = createParticles(PARTICLE_COUNT);
 
+// --- 3b. Player Vehicle & Input State (Phase 3) -----------------------------
+const player = {
+  x: CENTER_X,
+  y: CENTER_Y - TRACK_MID_RADIUS,
+  angle: 0, // Facing right (clockwise along top of track)
+  speed: 0,
+  maxSpeed: 320,
+  maxReverseSpeed: -140,
+  acceleration: 380,
+  brakeDeceleration: 520,
+  friction: 180,
+  turnSpeed: 2.9,
+  radius: 16,
+  hitFlash: 0,
+};
+
+const keys = {
+  up: false,
+  down: false,
+  left: false,
+  right: false,
+};
+
+function handleKeyChange(event, isPressed) {
+  const key = event.key.toLowerCase();
+  if (event.key === "ArrowUp" || key === "w") {
+    keys.up = isPressed;
+    if (event.key === "ArrowUp") event.preventDefault();
+  } else if (event.key === "ArrowDown" || key === "s") {
+    keys.down = isPressed;
+    if (event.key === "ArrowDown") event.preventDefault();
+  } else if (event.key === "ArrowLeft" || key === "a") {
+    keys.left = isPressed;
+    if (event.key === "ArrowLeft") event.preventDefault();
+  } else if (event.key === "ArrowRight" || key === "d") {
+    keys.right = isPressed;
+    if (event.key === "ArrowRight") event.preventDefault();
+  }
+}
+
+window.addEventListener("keydown", (e) => handleKeyChange(e, true));
+window.addEventListener("keyup", (e) => handleKeyChange(e, false));
+window.addEventListener("blur", () => {
+  keys.up = false;
+  keys.down = false;
+  keys.left = false;
+  keys.right = false;
+});
+
 // Pre-render static stained-glass rose-window once at startup
 buildStaticRoseWindow(bgCtx);
 
@@ -204,6 +253,92 @@ function buildStaticRoseWindow(targetCtx) {
 function update(deltaTime) {
   gameState.elapsedTime += deltaTime;
   updateParticles(deltaTime);
+  updatePlayer(deltaTime);
+}
+
+/**
+ * Updates player vehicle acceleration, braking, rotation, and track bounds.
+ */
+function updatePlayer(deltaTime) {
+  // Acceleration and braking
+  if (keys.up) {
+    if (player.speed < 0) {
+      player.speed += player.brakeDeceleration * deltaTime;
+    } else {
+      player.speed += player.acceleration * deltaTime;
+    }
+    if (player.speed > player.maxSpeed) {
+      player.speed = player.maxSpeed;
+    }
+  } else if (keys.down) {
+    if (player.speed > 0) {
+      player.speed -= player.brakeDeceleration * deltaTime;
+      if (player.speed < 0) player.speed = 0;
+    } else {
+      player.speed -= player.acceleration * 0.65 * deltaTime;
+      if (player.speed < player.maxReverseSpeed) {
+        player.speed = player.maxReverseSpeed;
+      }
+    }
+  } else {
+    // Natural coasting friction
+    if (Math.abs(player.speed) <= player.friction * deltaTime) {
+      player.speed = 0;
+    } else {
+      player.speed -= Math.sign(player.speed) * player.friction * deltaTime;
+    }
+  }
+
+  // Smooth steering rotation
+  const speedFactor = Math.min(1, Math.abs(player.speed) / 90);
+  const steerAmount = player.turnSpeed * (0.35 + 0.65 * speedFactor) * deltaTime;
+  const reverseSign = player.speed < -5 ? -1 : 1;
+
+  if (keys.left) {
+    player.angle -= steerAmount * reverseSign;
+  }
+  if (keys.right) {
+    player.angle += steerAmount * reverseSign;
+  }
+
+  // Move vehicle along its heading
+  player.x += Math.cos(player.angle) * player.speed * deltaTime;
+  player.y += Math.sin(player.angle) * player.speed * deltaTime;
+
+  // Keep player within the playable circular track
+  constrainPlayerToTrack();
+
+  if (player.hitFlash > 0) {
+    player.hitFlash = Math.max(0, player.hitFlash - deltaTime);
+  }
+}
+
+/**
+ * Detects collisions with the inner and outer track borders and keeps the
+ * player inside the playable circular racing track.
+ */
+function constrainPlayerToTrack() {
+  const dx = player.x - CENTER_X;
+  const dy = player.y - CENTER_Y;
+  const dist = Math.hypot(dx, dy);
+
+  const minRadius = TRACK_INNER_RADIUS + player.radius + 4;
+  const maxRadius = TRACK_OUTER_RADIUS - player.radius - 4;
+
+  const nx = dist > 0 ? dx / dist : 0;
+  const ny = dist > 0 ? dy / dist : -1;
+
+  if (dist < minRadius) {
+    player.x = CENTER_X + nx * minRadius;
+    player.y = CENTER_Y + ny * minRadius;
+    player.speed *= 0.65;
+    player.hitFlash = 0.18;
+  } else if (dist > maxRadius) {
+    player.x = CENTER_X + nx * maxRadius;
+    player.y = CENTER_Y + ny * maxRadius;
+    player.speed *= 0.65;
+    player.hitFlash = 0.18;
+  }
 }
 
 function updateParticles(deltaTime) {
@@ -634,7 +769,102 @@ function drawCarillonBell(x, y, swayAngle) {
 }
 
 /**
- * Draws the professional Phase 2 HUD: Title, Level, Score, Timer, and Lives.
+ * Draws the top-down dark-fantasy racing vehicle with arcane thruster animation.
+ */
+function drawPlayerCar() {
+  const speedRatio = Math.min(1, Math.abs(player.speed) / player.maxSpeed);
+  const pulse = 0.85 + 0.15 * Math.sin(gameState.elapsedTime * 12);
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(player.angle);
+
+  // Subtle boundary-hit flash aura
+  if (player.hitFlash > 0) {
+    ctx.beginPath();
+    ctx.arc(0, 0, player.radius + 8, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 196, 110, ${(player.hitFlash / 0.18) * 0.35})`;
+    ctx.fill();
+  }
+
+  // Arcane thruster flame behind the vehicle when moving
+  if (Math.abs(player.speed) > 8) {
+    const flameLen = (10 + speedRatio * 20) * pulse;
+    const isForward = player.speed > 0;
+    ctx.save();
+    ctx.shadowColor = isForward ? "rgba(110, 228, 255, 0.9)" : "rgba(245, 180, 90, 0.85)";
+    ctx.shadowBlur = 12;
+
+    [-7, 7].forEach((offsetY) => {
+      ctx.beginPath();
+      if (isForward) {
+        ctx.moveTo(-14, offsetY - 3);
+        ctx.lineTo(-14 - flameLen, offsetY);
+        ctx.lineTo(-14, offsetY + 3);
+      } else {
+        ctx.moveTo(14, offsetY - 2.5);
+        ctx.lineTo(14 + flameLen * 0.65, offsetY);
+        ctx.lineTo(14, offsetY + 2.5);
+      }
+      ctx.closePath();
+      ctx.fillStyle = isForward ? "#8ce8ff" : "#f5cf70";
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  // Vehicle soft drop-glow
+  ctx.shadowColor = "rgba(120, 210, 255, 0.5)";
+  ctx.shadowBlur = 12;
+
+  // Outer swept dark-fantasy wing blades
+  ctx.beginPath();
+  ctx.moveTo(20, 0);
+  ctx.lineTo(-6, -15);
+  ctx.lineTo(-16, -11);
+  ctx.lineTo(-11, 0);
+  ctx.lineTo(-16, 11);
+  ctx.lineTo(-6, 15);
+  ctx.closePath();
+
+  const hullGrad = ctx.createLinearGradient(-16, 0, 20, 0);
+  hullGrad.addColorStop(0, "#241946");
+  hullGrad.addColorStop(0.55, "#3b2c70");
+  hullGrad.addColorStop(1, "#5c4da3");
+  ctx.fillStyle = hullGrad;
+  ctx.fill();
+  ctx.strokeStyle = "#e6c367";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Golden side trim ribs
+  ctx.beginPath();
+  ctx.moveTo(10, -5);
+  ctx.lineTo(-8, -11);
+  ctx.moveTo(10, 5);
+  ctx.lineTo(-8, 11);
+  ctx.strokeStyle = "rgba(245, 215, 130, 0.75)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Central glowing crystal canopy
+  ctx.beginPath();
+  ctx.moveTo(11, 0);
+  ctx.lineTo(0, -5.5);
+  ctx.lineTo(-7, 0);
+  ctx.lineTo(0, 5.5);
+  ctx.closePath();
+  ctx.fillStyle = "#9cf0ff";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Draws the professional Phase 2/3 HUD: Title, Level, Score, Timer, Lives, and Speed.
  */
 function drawHUD() {
   ctx.save();
@@ -652,8 +882,8 @@ function drawHUD() {
   ctx.font = "bold 16px Georgia, serif";
   ctx.fillText(`Level: ${gameState.level}`, 40, 72);
 
-  // --- Right HUD Panel: Score, Timer & Lives ---
-  drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 76);
+  // --- Right HUD Panel: Score, Timer, Lives & Speed ---
+  drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 102);
 
   ctx.font = "bold 17px Georgia, serif";
   ctx.fillStyle = "#eef4fc";
@@ -672,6 +902,12 @@ function drawHUD() {
   for (let i = 0; i < gameState.lives; i++) {
     drawLifeShardPip(LOGICAL_WIDTH - 208 + i * 24, 73);
   }
+
+  // Current vehicle speed
+  const displaySpeed = Math.round(Math.abs(player.speed));
+  ctx.fillStyle = "#8ce8ff";
+  ctx.textAlign = "left";
+  ctx.fillText(`Speed: ${displaySpeed}`, LOGICAL_WIDTH - 308, 102);
 
   ctx.restore();
 }
@@ -742,6 +978,7 @@ function render() {
   drawRacingTrack();
   drawSymmetryShards();
   drawCentralCrystal();
+  drawPlayerCar();
   drawHUD();
 }
 
