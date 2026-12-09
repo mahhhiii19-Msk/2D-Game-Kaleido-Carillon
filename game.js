@@ -144,11 +144,11 @@ const LEVEL_CONFIGS = {
   5: {
     name: "MASTER CARILLON",
     subtitle: "The Final Racing Circuit",
-    timeLimit: 110,
+    timeLimit: 120,
     sequenceLength: 5,
-    dualTargetLength: 3,
-    timingSpeed: 1.12,
-    obstacleSpeedMultiplier: 1.3,
+    dualTargetLength: 2,
+    timingSpeed: 1.1,
+    obstacleSpeedMultiplier: 1.25,
     dualLane: true,
     hasCrystalPayload: true,
     isFinalCircuit: true,
@@ -183,6 +183,17 @@ const crystalPayload = {
   checkpointX: CENTER_X + 36,
   checkpointY: CENTER_Y - TRACK_MID_RADIUS,
   checkpointAngle: 0,
+};
+
+// --- 3j. Final Boss Gate State (Phase 19, Level 5) --------------------------
+const BOSS_GATE_STAGES = 3;
+
+const bossGateState = {
+  stage: 1,
+  totalStages: BOSS_GATE_STAGES,
+  stageFlash: 0,
+  unlockBannerTimer: 0,
+  shockwaveRadius: 0,
 };
 
 // --- 3f. Dual-Lane Track Structure (Phase 11) -------------------------------
@@ -440,6 +451,34 @@ function playGateStateSound(newState) {
     osc.start(now);
     osc.stop(now + 0.3);
   }
+}
+
+/**
+ * Plays an original Web Audio fanfare for Final Boss Gate stages and unlock.
+ */
+function playBossGateSound(stageNum, isFinalUnlock = false) {
+  const ac = getAudioContext();
+  if (!ac) return;
+
+  const now = ac.currentTime;
+  const notes = isFinalUnlock
+    ? [523.25, 659.25, 783.99, 1046.5]
+    : [392.0 + stageNum * 65, 523.25 + stageNum * 65, 659.25 + stageNum * 65];
+
+  notes.forEach((freq, i) => {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    const start = now + i * 0.07;
+    osc.type = isFinalUnlock ? "sine" : "triangle";
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(isFinalUnlock ? 0.14 : 0.1, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + (isFinalUnlock ? 0.65 : 0.4));
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(start);
+    osc.stop(start + 0.7);
+  });
 }
 
 const harmonicState = {
@@ -866,6 +905,11 @@ function startLevel(levelNum, initialStatus = "playing", resetScore = false) {
   acousticGate.openProgress = 0;
   acousticGate.surgeFlash = 0;
   acousticGate.passed = false;
+
+  bossGateState.stage = 1;
+  bossGateState.stageFlash = 0;
+  bossGateState.unlockBannerTimer = 0;
+  bossGateState.shockwaveRadius = 0;
 
   for (const shard of shards) {
     shard.activationGlow = 0;
@@ -1399,6 +1443,16 @@ function updateAcousticGate(deltaTime) {
     acousticGate.surgeFlash = Math.max(0, acousticGate.surgeFlash - deltaTime * 2.0);
   }
 
+  if (bossGateState.stageFlash > 0) {
+    bossGateState.stageFlash = Math.max(0, bossGateState.stageFlash - deltaTime * 1.5);
+  }
+  if (bossGateState.unlockBannerTimer > 0) {
+    bossGateState.unlockBannerTimer = Math.max(0, bossGateState.unlockBannerTimer - deltaTime);
+  }
+  if (acousticGate.unlocked && LEVEL_CONFIGS[gameState.level]?.isFinalCircuit) {
+    bossGateState.shockwaveRadius = (bossGateState.shockwaveRadius + deltaTime * 90) % 95;
+  }
+
   // Smoothly interpolate visual charge toward targetCharge
   const chargeDiff = acousticGate.targetCharge - acousticGate.charge;
   if (Math.abs(chargeDiff) > 0.002) {
@@ -1685,14 +1739,36 @@ function activateDualTargetShard(shard, timing) {
 
       if (dualTargetState.inner.completed && dualTargetState.outer.completed) {
         gameState.score += 250;
-        if (!acousticGate.unlocked) {
-          acousticGate.unlocked = true;
-          acousticGate.targetCharge = 1;
-          acousticGate.state = "UNLOCKED";
-          acousticGate.surgeFlash = 1;
-          playGateStateSound("UNLOCKED");
+        const isFinal = Boolean(LEVEL_CONFIGS[gameState.level]?.isFinalCircuit);
+
+        if (isFinal && !acousticGate.unlocked) {
+          if (bossGateState.stage < bossGateState.totalStages) {
+            bossGateState.stage += 1;
+            bossGateState.stageFlash = 1;
+            playBossGateSound(bossGateState.stage, false);
+            generateHarmonicSequence();
+            updateDualGateCharge(timing === "PERFECT");
+            harmonicState.feedbackText = `Boss Gate Stage ${bossGateState.stage - 1}/${bossGateState.totalStages} Cleared!`;
+          } else {
+            acousticGate.unlocked = true;
+            acousticGate.targetCharge = 1;
+            acousticGate.state = "UNLOCKED";
+            acousticGate.surgeFlash = 1;
+            bossGateState.stageFlash = 1;
+            bossGateState.unlockBannerTimer = 3.0;
+            playBossGateSound(bossGateState.stage, true);
+            harmonicState.feedbackText = "FINAL GATE UNLOCKED! Cross the Finish Line!";
+          }
+        } else {
+          if (!acousticGate.unlocked) {
+            acousticGate.unlocked = true;
+            acousticGate.targetCharge = 1;
+            acousticGate.state = "UNLOCKED";
+            acousticGate.surgeFlash = 1;
+            playGateStateSound("UNLOCKED");
+          }
+          harmonicState.feedbackText = "BOTH TARGETS COMPLETE! Gate UNLOCKED!";
         }
-        harmonicState.feedbackText = "BOTH TARGETS COMPLETE! Gate UNLOCKED!";
       } else {
         updateDualGateCharge(timing === "PERFECT");
         harmonicState.feedbackText = `${target.label} Target Complete! Finish ${other.label} Target!`;
@@ -1738,7 +1814,12 @@ function updateDualGateCharge(isPerfect) {
     dualTargetState.outer.noteSequence.length;
   const doneSteps =
     dualTargetState.inner.progress + dualTargetState.outer.progress;
-  const ratio = totalSteps > 0 ? doneSteps / totalSteps : 0;
+  const localRatio = totalSteps > 0 ? doneSteps / totalSteps : 0;
+
+  const isFinal = Boolean(LEVEL_CONFIGS[gameState.level]?.isFinalCircuit);
+  const ratio = isFinal
+    ? ((bossGateState.stage - 1) + localRatio) / bossGateState.totalStages
+    : localRatio;
 
   if (ratio > 0) {
     const prevState = acousticGate.state;
@@ -2840,7 +2921,15 @@ function drawHUD() {
     ctx.font = "bold 13px Georgia, serif";
     ctx.fillStyle = "#ffe58f";
     ctx.textAlign = "left";
-    ctx.fillText(`Final Circuit Progress: ${circuitPct}%`, LOGICAL_WIDTH - 308, 148);
+    ctx.fillText(`Circuit: ${circuitPct}%`, LOGICAL_WIDTH - 308, 148);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = acousticGate.unlocked ? "#8ce8ff" : "#d9c8ff";
+    ctx.fillText(
+      `Boss Gate: ${bossGateState.stage}/${bossGateState.totalStages}`,
+      LOGICAL_WIDTH - 42,
+      148
+    );
   }
 
   // --- Bottom-Left HUD Panel: Dual Targets (Level 3) or Musical Sequence (Levels 1-2) ---
@@ -3431,13 +3520,64 @@ function drawAcousticGate() {
     ctx.fillText("♫", CENTER_X + 22, midY - floatY);
   }
 
-  // Special Final Gate golden-prismatic arch halo prepared for Phase 19
+  // Special Final Boss Gate stained-glass carillon design (Phase 19)
   if (LEVEL_CONFIGS[gameState.level]?.isFinalCircuit) {
-    ctx.beginPath();
-    ctx.arc(CENTER_X, midY, 26 + pulse * 4, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(255, 224, 130, 0.55)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    // 3 concentric stained-glass stage rings
+    for (let s = 1; s <= bossGateState.totalStages; s++) {
+      const ringR = 18 + s * 9;
+      const cleared = acousticGate.unlocked || bossGateState.stage > s;
+      const current = !acousticGate.unlocked && bossGateState.stage === s;
+      ctx.beginPath();
+      ctx.arc(CENTER_X, midY, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = cleared
+        ? "rgba(140, 232, 255, 0.85)"
+        : current
+        ? `rgba(255, 224, 130, ${0.55 + pulse * 0.35})`
+        : "rgba(166, 118, 255, 0.25)";
+      ctx.lineWidth = cleared || current ? 2.5 : 1.5;
+      ctx.stroke();
+    }
+
+    // Flanking ornate golden carillon bells on gate pillars
+    const sway = Math.sin(gameState.elapsedTime * 2.5) * 0.1;
+    drawCarillonBell(CENTER_X - 24, topY - 4, sway);
+    drawCarillonBell(CENTER_X + 24, bottomY + 4, -sway);
+
+    // Dramatic opening shockwave when unlocked
+    if (acousticGate.unlocked && bossGateState.shockwaveRadius > 0) {
+      const alpha = Math.max(0, 1 - bossGateState.shockwaveRadius / 95);
+      ctx.beginPath();
+      ctx.arc(CENTER_X, midY, 20 + bossGateState.shockwaveRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(140, 232, 255, ${alpha * 0.85})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    // Stage flash burst
+    if (bossGateState.stageFlash > 0) {
+      ctx.beginPath();
+      ctx.arc(CENTER_X, midY, 55 * (1.2 - bossGateState.stageFlash * 0.5), 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 229, 143, ${bossGateState.stageFlash * 0.28})`;
+      ctx.fill();
+    }
+
+    // Prominent "FINAL GATE UNLOCKED" banner
+    if (bossGateState.unlockBannerTimer > 0) {
+      const bAlpha = Math.min(1, bossGateState.unlockBannerTimer);
+      ctx.fillStyle = `rgba(11, 9, 22, ${0.88 * bAlpha})`;
+      ctx.strokeStyle = `rgba(243, 207, 114, ${bAlpha})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(CENTER_X - 165, midY - 22, 330, 44, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = "bold 20px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = `rgba(255, 232, 150, ${bAlpha})`;
+      ctx.fillText("FINAL GATE UNLOCKED", CENTER_X, midY);
+    }
   }
 
   ctx.restore();
