@@ -90,17 +90,111 @@ const restartButton = {
 let lastTimestamp = 0;
 const particles = createParticles(PARTICLE_COUNT);
 
-// --- 3b. Interactive Symmetry Shards & Harmonic Sequence (Phase 4) ----------
+// --- 3b. Interactive Symmetry Shards & Musical Sequence (Phase 4 & 6) -------
 const SHARD_COUNT = 8;
 const SHARD_ORBIT_RADIUS = TRACK_OUTER_RADIUS + 34;
 const SHARD_HIT_RADIUS = 28;
-const SHARD_NOTES = ["C", "D", "E", "F", "G", "A", "B", "C'"];
+const SHARD_NOTES = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"];
+const SHARD_FREQUENCIES = [261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25];
 
 const shards = createSymmetryShards(SHARD_COUNT);
+const noteRipples = [];
+
+// Web Audio API synthesizer for original carillon shard tones
+let audioCtx = null;
+
+function getAudioContext() {
+  if (typeof window === "undefined") return null;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return null;
+  if (!audioCtx) {
+    audioCtx = new AudioContextClass();
+  }
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+/**
+ * Plays an original carillon bell tone using the Web Audio API.
+ */
+function playShardTone(frequency, isError = false) {
+  const ac = getAudioContext();
+  if (!ac) return;
+
+  const now = ac.currentTime;
+  const oscMain = ac.createOscillator();
+  const oscOver = ac.createOscillator();
+  const gain = ac.createGain();
+
+  if (isError) {
+    oscMain.type = "sawtooth";
+    oscMain.frequency.setValueAtTime(135, now);
+    oscMain.frequency.exponentialRampToValueAtTime(98, now + 0.25);
+
+    oscOver.type = "triangle";
+    oscOver.frequency.setValueAtTime(143, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.12, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+  } else {
+    oscMain.type = "sine";
+    oscMain.frequency.setValueAtTime(frequency, now);
+
+    // Soft bell overtone at 2x frequency
+    oscOver.type = "triangle";
+    oscOver.frequency.setValueAtTime(frequency * 2, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+  }
+
+  oscMain.connect(gain);
+  oscOver.connect(gain);
+  gain.connect(ac.destination);
+
+  oscMain.start(now);
+  oscOver.start(now);
+  oscMain.stop(now + 0.6);
+  oscOver.stop(now + 0.6);
+}
+
+/**
+ * Plays a brief ascending 3-note chime when the musical sequence is completed.
+ */
+function playSequenceCompleteChime(noteList) {
+  const ac = getAudioContext();
+  if (!ac) return;
+
+  noteList.forEach((note, idx) => {
+    const shard = shards.find((s) => s.note === note);
+    if (!shard) return;
+    const start = ac.currentTime + idx * 0.09;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(shard.frequency, start);
+
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.12, start + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.35);
+
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(start);
+    osc.stop(start + 0.38);
+  });
+}
+
 const harmonicState = {
   sequence: [],
+  noteSequence: [],
   progress: 0,
-  feedbackText: "Activate the 3-shard sequence (Click or 1-8)",
+  feedbackText: "Play the 3-note sequence (Click or 1-8)",
   feedbackType: "info", // "info" | "success" | "error"
   feedbackTimer: 0,
 };
@@ -112,6 +206,7 @@ function createSymmetryShards(count) {
     list.push({
       id: i + 1,
       note: SHARD_NOTES[i % SHARD_NOTES.length],
+      frequency: SHARD_FREQUENCIES[i % SHARD_FREQUENCIES.length],
       angle,
       x: CENTER_X + Math.cos(angle) * SHARD_ORBIT_RADIUS,
       y: CENTER_Y + Math.sin(angle) * SHARD_ORBIT_RADIUS,
@@ -133,6 +228,7 @@ function generateHarmonicSequence() {
     seq.push(pool.splice(idx, 1)[0]);
   }
   harmonicState.sequence = seq;
+  harmonicState.noteSequence = seq.map((id) => shards[id - 1].note);
   harmonicState.progress = 0;
   for (const s of shards) {
     s.matched = false;
@@ -256,7 +352,8 @@ function restartLevel1() {
     shard.hovered = false;
   }
 
-  harmonicState.feedbackText = "Unlock the Acoustic Gate (Click or 1-8)";
+  noteRipples.length = 0;
+  harmonicState.feedbackText = "Play the 3-note sequence (Click or 1-8)";
   harmonicState.feedbackType = "info";
   harmonicState.feedbackTimer = 0;
   generateHarmonicSequence();
@@ -531,32 +628,52 @@ function updateShards(deltaTime) {
   if (harmonicState.feedbackTimer > 0) {
     harmonicState.feedbackTimer = Math.max(0, harmonicState.feedbackTimer - deltaTime);
     if (harmonicState.feedbackTimer === 0) {
-      harmonicState.feedbackText = "Activate the 3-shard sequence (Click or 1-8)";
+      harmonicState.feedbackText = "Play the 3-note sequence (Click or 1-8)";
       harmonicState.feedbackType = "info";
+    }
+  }
+
+  for (let i = noteRipples.length - 1; i >= 0; i--) {
+    const ripple = noteRipples[i];
+    ripple.age += deltaTime;
+    if (ripple.age >= ripple.duration) {
+      noteRipples.splice(i, 1);
     }
   }
 }
 
 /**
- * Processes activation of a symmetry shard against the 3-shard harmonic sequence.
+ * Processes activation of a symmetry shard by matching its musical note
+ * against the next required note in the sequence.
  */
 function activateShard(shardId) {
   const shard = shards.find((s) => s.id === shardId);
   if (!shard) return;
 
-  const expectedId = harmonicState.sequence[harmonicState.progress];
+  const expectedNote = harmonicState.noteSequence[harmonicState.progress];
 
-  if (shardId === expectedId) {
+  if (shard.note === expectedNote) {
     shard.activationGlow = 1;
     shard.matched = true;
     harmonicState.progress += 1;
     gameState.score += 100;
 
-    if (harmonicState.progress >= harmonicState.sequence.length) {
+    playShardTone(shard.frequency, false);
+    noteRipples.push({
+      x: shard.x,
+      y: shard.y,
+      label: shard.note,
+      isError: false,
+      age: 0,
+      duration: 0.75,
+    });
+
+    if (harmonicState.progress >= harmonicState.noteSequence.length) {
       gameState.score += 200;
+      playSequenceCompleteChime(harmonicState.noteSequence);
       if (!acousticGate.unlocked) {
         acousticGate.unlocked = true;
-        harmonicState.feedbackText = "Acoustic Gate Unlocked! Cross the Finish Line!";
+        harmonicState.feedbackText = "Musical Sequence Complete! Acoustic Gate Unlocked!";
       } else {
         harmonicState.feedbackText = "Harmony Complete! +300 Resonance";
       }
@@ -564,12 +681,22 @@ function activateShard(shardId) {
       harmonicState.feedbackTimer = 2.6;
       generateHarmonicSequence();
     } else {
-      harmonicState.feedbackText = `Shard #${shard.id} (${shard.note}) Activated! (${harmonicState.progress}/3)`;
+      harmonicState.feedbackText = `Note ${shard.note} (#${shard.id}) Correct! (${harmonicState.progress}/3)`;
       harmonicState.feedbackType = "success";
       harmonicState.feedbackTimer = 1.6;
     }
   } else {
     shard.errorFlash = 1;
+    playShardTone(shard.frequency, true);
+    noteRipples.push({
+      x: shard.x,
+      y: shard.y,
+      label: `${shard.note} ✕`,
+      isError: true,
+      age: 0,
+      duration: 0.75,
+    });
+
     harmonicState.progress = 0;
     for (const s of shards) {
       s.matched = false;
@@ -580,7 +707,7 @@ function activateShard(shardId) {
       gameState.gameOverReason = "Out of Lives!";
       harmonicState.feedbackText = "Harmony Shattered!";
     } else {
-      harmonicState.feedbackText = `Wrong Shard #${shard.id}! -1 Life & Sequence Reset`;
+      harmonicState.feedbackText = `Wrong Note ${shard.note} (Need ${expectedNote})! Sequence Reset`;
     }
     harmonicState.feedbackType = "error";
     harmonicState.feedbackTimer = 2.0;
@@ -949,13 +1076,38 @@ function drawSymmetryShards() {
 
     ctx.restore();
 
-    // Small shard number badge (1-8) for keyboard & mouse clarity
-    ctx.font = "bold 12px Georgia, serif";
+    // Shard number & musical note badge for keyboard/mouse clarity
+    ctx.font = "bold 11px Georgia, serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = activeLevel > 0.2 ? "#fff5d6" : "#e6f2ff";
-    ctx.fillText(String(shard.id), 0, 24);
+    ctx.fillText(`${shard.id}:${shard.note}`, 0, 25);
 
+    ctx.restore();
+  }
+
+  // Draw expanding musical note ripples for activated shards
+  for (const ripple of noteRipples) {
+    const t = ripple.age / ripple.duration;
+    const alpha = 1 - t;
+    const radius = 18 + t * 32;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = ripple.isError
+      ? `rgba(255, 92, 120, ${alpha.toFixed(3)})`
+      : `rgba(140, 232, 255, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.font = "bold 14px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = ripple.isError
+      ? `rgba(255, 150, 170, ${alpha.toFixed(3)})`
+      : `rgba(247, 226, 164, ${alpha.toFixed(3)})`;
+    ctx.fillText(ripple.label, ripple.x, ripple.y - 26 - t * 18);
     ctx.restore();
   }
 }
@@ -1307,23 +1459,24 @@ function drawHUD() {
   ctx.textAlign = "right";
   ctx.fillText(acousticGate.unlocked ? "Gate: OPEN" : "Gate: LOCKED", LOGICAL_WIDTH - 42, 102);
 
-  // --- Bottom-Left HUD Panel: 3-Shard Harmonic Sequence & Progress ---
+  // --- Bottom-Left HUD Panel: 3-Note Musical Sequence & Progress ---
   drawHudPanel(22, LOGICAL_HEIGHT - 108, 326, 88);
 
   ctx.fillStyle = "#f4dfac";
   ctx.font = "bold 15px Georgia, serif";
   ctx.textAlign = "left";
-  ctx.fillText("HARMONIC SEQUENCE", 40, LOGICAL_HEIGHT - 84);
+  ctx.fillText("MUSICAL SEQUENCE", 40, LOGICAL_HEIGHT - 84);
 
   ctx.fillStyle = "#c39eff";
   ctx.textAlign = "right";
-  ctx.fillText(`${harmonicState.progress} / ${harmonicState.sequence.length}`, 330, LOGICAL_HEIGHT - 84);
+  ctx.fillText(`Notes: ${harmonicState.progress} / ${harmonicState.noteSequence.length}`, 330, LOGICAL_HEIGHT - 84);
 
-  // Draw the 3 sequence slots
-  for (let i = 0; i < harmonicState.sequence.length; i++) {
+  // Draw the 3 required note slots
+  for (let i = 0; i < harmonicState.noteSequence.length; i++) {
     const slotX = 40 + i * 96;
     const slotY = LOGICAL_HEIGHT - 64;
     const shardId = harmonicState.sequence[i];
+    const noteName = harmonicState.noteSequence[i];
     const isCompleted = i < harmonicState.progress;
     const isCurrent = i === harmonicState.progress;
 
@@ -1347,7 +1500,7 @@ function drawHUD() {
     ctx.font = "bold 15px Georgia, serif";
     ctx.textAlign = "center";
     ctx.fillStyle = isCompleted ? "#ffe9a8" : isCurrent ? "#ffffff" : "#9aa8c7";
-    ctx.fillText(`#${shardId} (${SHARD_NOTES[shardId - 1]})`, slotX + 41, slotY + 15);
+    ctx.fillText(`${noteName} (#${shardId})`, slotX + 41, slotY + 15);
   }
 
   // --- Top-Center Feedback Banner (Success / Incorrect / Hint) ---
