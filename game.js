@@ -141,6 +141,31 @@ const LEVEL_CONFIGS = {
     trackOuter: "#160d20",
     trackBorder: "#ffd470",
   },
+  5: {
+    name: "MASTER CARILLON",
+    subtitle: "The Final Racing Circuit",
+    timeLimit: 110,
+    sequenceLength: 5,
+    dualTargetLength: 3,
+    timingSpeed: 1.12,
+    obstacleSpeedMultiplier: 1.3,
+    dualLane: true,
+    hasCrystalPayload: true,
+    isFinalCircuit: true,
+    glassPalette: [
+      "rgba(232, 180, 62, 0.40)",
+      "rgba(54, 178, 224, 0.36)",
+      "rgba(162, 66, 212, 0.36)",
+      "rgba(208, 56, 118, 0.32)",
+    ],
+    bgCenter: "#261648",
+    bgMid: "#100c24",
+    bgEdge: "#040308",
+    trackInner: "#161230",
+    trackMid: "#271f4a",
+    trackOuter: "#13122a",
+    trackBorder: "#ffe082",
+  },
 };
 
 // --- 3i. Crystal Payload & Checkpoint State (Phase 15, Level 4) -------------
@@ -656,19 +681,20 @@ function generateHarmonicSequence() {
     s.matched = false;
   }
 
-  // Generate two independent 2-note targets for Level 3 dual-lane mode
+  // Generate two independent targets for dual-lane mode (2 notes in L3, 3 notes in L5)
   if (cfg.dualLane) {
+    const perLane = cfg.dualTargetLength || 2;
     const dualPool = shards.map((s) => s.id);
-    const pickTwo = () => {
+    const pickNotes = () => {
       const pair = [];
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < perLane; i++) {
         const idx = Math.floor(Math.random() * dualPool.length);
         pair.push(dualPool.splice(idx, 1)[0]);
       }
       return pair;
     };
-    const innerSeq = pickTwo();
-    const outerSeq = pickTwo();
+    const innerSeq = pickNotes();
+    const outerSeq = pickNotes();
 
     dualTargetState.inner.sequence = innerSeq;
     dualTargetState.inner.noteSequence = innerSeq.map((id) => shards[id - 1].note);
@@ -905,6 +931,8 @@ canvas.addEventListener("click", (e) => {
         startLevel(3, "intro", false);
       } else if (gameState.level === 3) {
         startLevel(4, "intro", false);
+      } else if (gameState.level === 4) {
+        startLevel(5, "intro", false);
       } else {
         gameState.status = "level3_ready";
       }
@@ -952,6 +980,8 @@ window.addEventListener("keydown", (e) => {
         startLevel(3, "intro", false);
       } else if (gameState.level === 3) {
         startLevel(4, "intro", false);
+      } else if (gameState.level === 4) {
+        startLevel(5, "intro", false);
       } else {
         gameState.status = "level3_ready";
       }
@@ -2679,7 +2709,12 @@ function drawHUD() {
 
   // --- Left HUD Panel: Game Title, Level & Axis/Payload Status ---
   const levelCfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
-  const leftPanelH = levelCfg.dualLane || levelCfg.hasCrystalPayload ? 108 : 76;
+  const leftPanelH =
+    levelCfg.dualLane && levelCfg.hasCrystalPayload
+      ? 136
+      : levelCfg.dualLane || levelCfg.hasCrystalPayload
+      ? 108
+      : 76;
   drawHudPanel(22, 20, 326, leftPanelH);
 
   ctx.fillStyle = "#f4dfac";
@@ -2709,7 +2744,10 @@ function drawHUD() {
       102
     );
     ctx.textAlign = "left";
-  } else if (levelCfg.hasCrystalPayload) {
+  }
+
+  if (levelCfg.hasCrystalPayload) {
+    const crystalY = levelCfg.dualLane ? 130 : 102;
     const stabPct = Math.round(crystalPayload.stability);
     const stabColor = crystalPayload.status === "STABLE"
       ? "#8ce8ff"
@@ -2718,19 +2756,19 @@ function drawHUD() {
       : "#ff8da1";
     ctx.font = "bold 13px Georgia, serif";
     ctx.fillStyle = stabColor;
-    ctx.fillText(`Crystal: ${crystalPayload.status} (${stabPct}%)`, 40, 102);
+    ctx.fillText(`Crystal: ${crystalPayload.status} (${stabPct}%)`, 40, crystalY);
 
     ctx.textAlign = "right";
     ctx.fillStyle = "#d9c8ff";
-    ctx.fillText(`CP: ${crystalPayload.checkpointIndex}/3`, 330, 102);
+    ctx.fillText(`CP: ${crystalPayload.checkpointIndex}/3`, 330, crystalY);
     ctx.textAlign = "left";
 
-    // Phase 16/17 Beam Balance Meter below Left HUD panel
-    drawBalanceMeter();
+    // Phase 16/17/18 Beam Balance Meter below Left HUD panel
+    drawBalanceMeter(levelCfg.dualLane ? 164 : 136);
   }
 
   // --- Right HUD Panel: Score, Timer, Lives, Speed & Gate Progress ---
-  drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 122);
+  drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, levelCfg.isFinalCircuit ? 148 : 122);
 
   ctx.font = "bold 17px Georgia, serif";
   ctx.fillStyle = "#eef4fc";
@@ -2792,6 +2830,18 @@ function drawHUD() {
   ctx.beginPath();
   ctx.roundRect(barX, barY, barW, barH, 4);
   ctx.stroke();
+
+  if (levelCfg.isFinalCircuit) {
+    const circuitPct = Math.round(
+      acousticGate.charge * 50 +
+      (crystalPayload.checkpointIndex / 3) * 30 +
+      (acousticGate.passed ? 20 : 0)
+    );
+    ctx.font = "bold 13px Georgia, serif";
+    ctx.fillStyle = "#ffe58f";
+    ctx.textAlign = "left";
+    ctx.fillText(`Final Circuit Progress: ${circuitPct}%`, LOGICAL_WIDTH - 308, 148);
+  }
 
   // --- Bottom-Left HUD Panel: Dual Targets (Level 3) or Musical Sequence (Levels 1-2) ---
   if (levelCfg.dualLane) {
@@ -2961,9 +3011,15 @@ function drawDualTargetsHUD() {
     ctx.fillStyle = active ? accent : "rgba(200, 210, 230, 0.65)";
     ctx.fillText(`${active ? "▸ " : "  "}${t.label}:`, panelX + 14, y);
 
-    // 2 sequence slots for this target
+    // 2 or 3 sequence slots for this target
+    const isTriple = t.noteSequence.length >= 3;
+    const slotW = isTriple ? 52 : 68;
+    const slotStep = isTriple ? 56 : 76;
+    const startX = panelX + (isTriple ? 88 : 98);
+    ctx.font = isTriple ? "bold 11px Georgia, serif" : "bold 13px Georgia, serif";
+
     for (let i = 0; i < t.noteSequence.length; i++) {
-      const slotX = panelX + 98 + i * 76;
+      const slotX = startX + i * slotStep;
       const slotY = y - 13;
       const isDone = t.completed || i < t.progress;
       const isCur = !t.completed && i === t.progress;
@@ -2977,13 +3033,13 @@ function drawDualTargetsHUD() {
       ctx.lineWidth = isCur && active ? 2 : 1.2;
 
       ctx.beginPath();
-      ctx.roundRect(slotX, slotY, 68, 25, 5);
+      ctx.roundRect(slotX, slotY, slotW, 25, 5);
       ctx.fill();
       ctx.stroke();
 
       ctx.textAlign = "center";
       ctx.fillStyle = isDone ? "#b6ffe5" : "#ffffff";
-      ctx.fillText(`${t.noteSequence[i]}(#${t.sequence[i]})`, slotX + 34, y);
+      ctx.fillText(`${t.noteSequence[i]}(#${t.sequence[i]})`, slotX + slotW / 2, y);
     }
 
     ctx.textAlign = "right";
@@ -3375,6 +3431,15 @@ function drawAcousticGate() {
     ctx.fillText("♫", CENTER_X + 22, midY - floatY);
   }
 
+  // Special Final Gate golden-prismatic arch halo prepared for Phase 19
+  if (LEVEL_CONFIGS[gameState.level]?.isFinalCircuit) {
+    ctx.beginPath();
+    ctx.arc(CENTER_X, midY, 26 + pulse * 4, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 224, 130, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
   ctx.restore();
 }
 
@@ -3430,7 +3495,9 @@ function drawEndScreen() {
 
     ctx.font = "16px Georgia, serif";
     ctx.fillStyle = "#d8f8f2";
-    const introLine = cfg.hasCrystalPayload
+    const introLine = cfg.isFinalCircuit
+      ? "Dual Lanes • 6-Note Targets • Crystal Beam • Final Circuit"
+      : cfg.hasCrystalPayload
       ? "Balance the Crystal Beam (Z/C)  •  Dodge Obstacles & Hit Checkpoints"
       : cfg.dualLane
       ? "Dual-Lane Circuit  •  Press Q / Tab / Shift to Switch Lanes"
@@ -3449,12 +3516,12 @@ function drawEndScreen() {
   if (isLevel3Ready) {
     ctx.font = "bold 30px Georgia, serif";
     ctx.fillStyle = "#f7e2a4";
-    ctx.fillText("LEVEL 5 PREPARED", CENTER_X, cardY + 56);
+    ctx.fillText("FINAL GATE PREPARED", CENTER_X, cardY + 56);
 
     ctx.font = "18px Georgia, serif";
     ctx.fillStyle = "#8ce8ff";
     ctx.fillText(
-      "Grand Carillon Finale — Coming Soon!",
+      "Phase 19 Final Boss Gate — Coming Soon!",
       CENTER_X,
       cardY + 102
     );
@@ -3462,7 +3529,7 @@ function drawEndScreen() {
     ctx.font = "bold 18px Georgia, serif";
     ctx.fillStyle = "#ffffff";
     ctx.fillText(
-      `Total Score: ${gameState.score}   |   Levels Cleared: ${gameState.completedLevels.join(", ") || "1–4"}`,
+      `Total Score: ${gameState.score}   |   Levels Cleared: ${gameState.completedLevels.join(", ") || "1–5"}`,
       CENTER_X,
       cardY + 148
     );
@@ -3512,7 +3579,9 @@ function drawEndScreen() {
         ? "Next Level (Level 3)"
         : gameState.level === 3
         ? "Next Level (Level 4)"
-        : "Next Level (Prepare Level 5)",
+        : gameState.level === 4
+        ? "Next Level (Level 5)"
+        : "Next Level (Prepare Final Gate)",
       "#f3cf72"
     );
     drawModalButton(restartButton, `Restart Level ${gameState.level}`, "#8ce8ff");
@@ -3660,9 +3729,9 @@ function drawCrystalPayload() {
 /**
  * Draws the Level 4 Beam Balance Meter & Beam Angle on the HUD.
  */
-function drawBalanceMeter() {
+function drawBalanceMeter(panelY = 136) {
   const px = 22;
-  const py = 136;
+  const py = panelY;
   const pw = 326;
   const ph = 54;
   drawHudPanel(px, py, pw, ph);
