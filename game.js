@@ -256,6 +256,84 @@ function createSymmetryShards(count) {
   return list;
 }
 
+// --- 3e. Moving Track Obstacles State (Phase 8) -----------------------------
+function createObstacles() {
+  return [
+    // Type 1: Arcane Bell Pendulums (radial sweep on right and left sides)
+    {
+      type: "pendulum",
+      baseAngle: 0,
+      angle: 0,
+      radius: 15,
+      orbitRadius: TRACK_MID_RADIUS,
+      phase: 0,
+      x: CENTER_X + TRACK_MID_RADIUS,
+      y: CENTER_Y,
+      hitFlash: 0,
+    },
+    {
+      type: "pendulum",
+      baseAngle: Math.PI,
+      angle: Math.PI,
+      radius: 15,
+      orbitRadius: TRACK_MID_RADIUS,
+      phase: Math.PI,
+      x: CENTER_X - TRACK_MID_RADIUS,
+      y: CENTER_Y,
+      hitFlash: 0,
+    },
+    // Type 2: Discordant Shard Sentinels (orbiting counter-clockwise in outer/inner lanes)
+    {
+      type: "orbiter",
+      angle: Math.PI * 0.25,
+      angularSpeed: -0.52,
+      orbitRadius: TRACK_OUTER_RADIUS - 34,
+      radius: 14,
+      x: 0,
+      y: 0,
+      hitFlash: 0,
+    },
+    {
+      type: "orbiter",
+      angle: Math.PI * 1.25,
+      angularSpeed: -0.52,
+      orbitRadius: TRACK_INNER_RADIUS + 34,
+      radius: 14,
+      x: 0,
+      y: 0,
+      hitFlash: 0,
+    },
+    // Type 3: Harmonic Resonance Sweepers (predictable figure-8 track patrol)
+    {
+      type: "pulse",
+      baseAngle: Math.PI * 0.72,
+      angle: Math.PI * 0.72,
+      orbitRadius: TRACK_MID_RADIUS,
+      radius: 15,
+      phase: 0.4,
+      x: 0,
+      y: 0,
+      hitFlash: 0,
+    },
+    {
+      type: "pulse",
+      baseAngle: Math.PI * 1.72,
+      angle: Math.PI * 1.72,
+      orbitRadius: TRACK_MID_RADIUS,
+      radius: 15,
+      phase: 2.0,
+      x: 0,
+      y: 0,
+      hitFlash: 0,
+    },
+  ];
+}
+
+let obstacles = createObstacles();
+
+// Initialize obstacle coordinates immediately
+updateObstacles(0);
+
 function generateHarmonicSequence() {
   const pool = shards.map((s) => s.id);
   const seq = [];
@@ -287,6 +365,7 @@ const player = {
   turnSpeed: 2.9,
   radius: 16,
   hitFlash: 0,
+  invulnTimer: 0,
 };
 
 const keys = {
@@ -376,6 +455,10 @@ function restartLevel1() {
   player.angle = 0;
   player.speed = 0;
   player.hitFlash = 0;
+  player.invulnTimer = 0;
+
+  obstacles = createObstacles();
+  updateObstacles(0);
 
   acousticGate.unlocked = false;
   acousticGate.openProgress = 0;
@@ -609,10 +692,73 @@ function update(deltaTime) {
   }
 
   updatePlayer(deltaTime);
+  updateObstacles(deltaTime);
+  checkObstacleCollisions();
   updateShards(deltaTime);
   updateTimingMeter(deltaTime);
   updateAcousticGate(deltaTime);
   checkLevel1Completion();
+}
+
+/**
+ * Animates the three types of moving obstacles in predictable patterns along the track.
+ */
+function updateObstacles(deltaTime) {
+  const t = gameState.elapsedTime;
+  for (const obs of obstacles) {
+    if (obs.hitFlash > 0) {
+      obs.hitFlash = Math.max(0, obs.hitFlash - deltaTime * 2.5);
+    }
+
+    if (obs.type === "pendulum") {
+      obs.orbitRadius = TRACK_MID_RADIUS + Math.sin(t * 2.0 + obs.phase) * 40;
+      obs.angle = obs.baseAngle;
+    } else if (obs.type === "orbiter") {
+      obs.angle += obs.angularSpeed * deltaTime;
+    } else if (obs.type === "pulse") {
+      obs.angle = obs.baseAngle + Math.sin(t * 0.9 + obs.phase) * 0.42;
+      obs.orbitRadius = TRACK_MID_RADIUS + Math.cos(t * 1.8 + obs.phase) * 32;
+    }
+
+    obs.x = CENTER_X + Math.cos(obs.angle) * obs.orbitRadius;
+    obs.y = CENTER_Y + Math.sin(obs.angle) * obs.orbitRadius;
+  }
+}
+
+/**
+ * Detects player-obstacle collisions, applies a fair speed penalty,
+ * gives clear HUD feedback, and grants a brief recovery window.
+ */
+function checkObstacleCollisions() {
+  if (player.invulnTimer > 0) return;
+
+  for (const obs of obstacles) {
+    const dx = player.x - obs.x;
+    const dy = player.y - obs.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = player.radius + obs.radius;
+
+    if (dist < minDist) {
+      // Gentle separation so the player is never stuck
+      const nx = dist > 0 ? dx / dist : 1;
+      const ny = dist > 0 ? dy / dist : 0;
+      player.x = obs.x + nx * (minDist + 3);
+      player.y = obs.y + ny * (minDist + 3);
+      constrainPlayerToTrack();
+
+      // Fair speed penalty + brief recovery invulnerability
+      player.speed *= 0.35;
+      player.invulnTimer = 1.25;
+      player.hitFlash = 0.35;
+      obs.hitFlash = 0.45;
+
+      playShardTone(145, true);
+      harmonicState.feedbackText = "Obstacle Hit! Speed Penalty — Recovering!";
+      harmonicState.feedbackType = "error";
+      harmonicState.feedbackTimer = 1.6;
+      break;
+    }
+  }
 }
 
 /**
@@ -836,6 +982,9 @@ function updatePlayer(deltaTime) {
 
   if (player.hitFlash > 0) {
     player.hitFlash = Math.max(0, player.hitFlash - deltaTime);
+  }
+  if (player.invulnTimer > 0) {
+    player.invulnTimer = Math.max(0, player.invulnTimer - deltaTime);
   }
 }
 
