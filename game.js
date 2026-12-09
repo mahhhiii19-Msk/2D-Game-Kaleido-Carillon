@@ -245,10 +245,37 @@ const gameState = {
   lives: 3,
   elapsedTime: 0,
   timeRemaining: LEVEL_1_TIME_LIMIT,
-  status: "playing", // "playing" | "intro" | "won" | "gameover" | "level3_ready"
+  status: "playing", // "playing" | "intro" | "paused" | "won" | "gameover" | "level3_ready" | "final_victory"
   gameOverReason: "",
   completedLevels: [],
 };
+
+// --- 3k. Polish: Stats, Audio Mute/BGM & HUD Action Buttons (Phase 20) ------
+const gameStats = {
+  perfectHits: 0,
+  goodHits: 0,
+  missHits: 0,
+  totalPlayTime: 0,
+};
+
+const audioState = {
+  muted: false,
+  bgmTimer: 0,
+  bgmStep: 0,
+};
+
+const BGM_MELODY = [261.63, 329.63, 392.0, 523.25, 440.0, 392.0, 329.63, 293.66];
+
+const pauseButton = { x: 356, y: 18, width: 68, height: 30, hovered: false };
+const muteButton = { x: 856, y: 18, width: 88, height: 30, hovered: false };
+const levelSelectButtons = [1, 2, 3, 4, 5].map((lvl, idx) => ({
+  level: lvl,
+  x: CENTER_X - 165 + idx * 68,
+  y: CENTER_Y + 26,
+  width: 58,
+  height: 36,
+  hovered: false,
+}));
 
 // --- 3a. Acoustic Gate & Finish Line State (Phase 5 & 9) --------------------
 const acousticGate = {
@@ -302,6 +329,7 @@ const noteRipples = [];
 let audioCtx = null;
 
 function getAudioContext() {
+  if (audioState.muted) return null;
   if (typeof window === "undefined") return null;
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextClass) return null;
@@ -312,6 +340,46 @@ function getAudioContext() {
     audioCtx.resume().catch(() => {});
   }
   return audioCtx;
+}
+
+/**
+ * Plays a gentle, original ambient carillon melody in the background.
+ */
+function updateBackgroundMusic(deltaTime) {
+  if (audioState.muted || gameState.status !== "playing") return;
+  audioState.bgmTimer += deltaTime;
+  if (audioState.bgmTimer >= 0.72) {
+    audioState.bgmTimer = 0;
+    const freq = BGM_MELODY[audioState.bgmStep % BGM_MELODY.length];
+    audioState.bgmStep += 1;
+
+    const ac = getAudioContext();
+    if (!ac) return;
+    const now = ac.currentTime;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.032, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.68);
+  }
+}
+
+function toggleMute() {
+  audioState.muted = !audioState.muted;
+}
+
+function togglePause() {
+  if (gameState.status === "playing") {
+    gameState.status = "paused";
+  } else if (gameState.status === "paused") {
+    gameState.status = "playing";
+  }
 }
 
 /**
@@ -860,6 +928,10 @@ function startLevel(levelNum, initialStatus = "playing", resetScore = false) {
   if (resetScore) {
     gameState.score = 0;
     gameState.completedLevels = [];
+    gameStats.perfectHits = 0;
+    gameStats.goodHits = 0;
+    gameStats.missHits = 0;
+    gameStats.totalPlayTime = 0;
   }
   gameState.lives = 3;
   gameState.elapsedTime = 0;
@@ -942,23 +1014,81 @@ canvas.addEventListener("mousemove", (e) => {
     restartButton.hovered = isPointInButton(pos.x, pos.y, restartButton);
     nextLevelButton.hovered =
       gameState.status === "won" && isPointInButton(pos.x, pos.y, nextLevelButton);
+    pauseButton.hovered =
+      gameState.status === "paused" && isPointInButton(pos.x, pos.y, pauseButton);
+    muteButton.hovered = isPointInButton(pos.x, pos.y, muteButton);
+
+    let levelHover = false;
+    if (gameState.status === "paused" || gameState.status === "final_victory") {
+      for (const btn of levelSelectButtons) {
+        btn.hovered = isPointInButton(pos.x, pos.y, btn);
+        if (btn.hovered) levelHover = true;
+      }
+    } else {
+      for (const btn of levelSelectButtons) btn.hovered = false;
+    }
+
     for (const shard of shards) shard.hovered = false;
     canvas.style.cursor =
-      restartButton.hovered || nextLevelButton.hovered ? "pointer" : "default";
+      restartButton.hovered ||
+      nextLevelButton.hovered ||
+      pauseButton.hovered ||
+      muteButton.hovered ||
+      levelHover
+        ? "pointer"
+        : "default";
     return;
   }
 
   restartButton.hovered = false;
   nextLevelButton.hovered = false;
+  for (const btn of levelSelectButtons) btn.hovered = false;
+
+  pauseButton.hovered = isPointInButton(pos.x, pos.y, pauseButton);
+  muteButton.hovered = isPointInButton(pos.x, pos.y, muteButton);
   const hit = findShardAtPoint(pos.x, pos.y);
   for (const shard of shards) {
     shard.hovered = shard === hit;
   }
-  canvas.style.cursor = hit ? "pointer" : "default";
+  canvas.style.cursor =
+    hit || pauseButton.hovered || muteButton.hovered ? "pointer" : "default";
 });
 
 canvas.addEventListener("click", (e) => {
   const pos = screenToLogical(e.clientX, e.clientY);
+
+  // Mute toggle works in all states
+  if (isPointInButton(pos.x, pos.y, muteButton)) {
+    toggleMute();
+    return;
+  }
+
+  // Pause toggle button
+  if (
+    (gameState.status === "playing" || gameState.status === "paused") &&
+    isPointInButton(pos.x, pos.y, pauseButton)
+  ) {
+    togglePause();
+    return;
+  }
+
+  if (gameState.status === "paused") {
+    if (isPointInButton(pos.x, pos.y, nextLevelButton)) {
+      togglePause();
+      return;
+    }
+    if (isPointInButton(pos.x, pos.y, restartButton)) {
+      startLevel(gameState.level, "playing", gameState.level === 1);
+      return;
+    }
+    for (const btn of levelSelectButtons) {
+      if (isPointInButton(pos.x, pos.y, btn)) {
+        startLevel(btn.level, "intro", false);
+        return;
+      }
+    }
+    return;
+  }
 
   if (gameState.status === "intro") {
     if (isPointInButton(pos.x, pos.y, restartButton)) {
@@ -978,12 +1108,25 @@ canvas.addEventListener("click", (e) => {
       } else if (gameState.level === 4) {
         startLevel(5, "intro", false);
       } else {
-        gameState.status = "level3_ready";
+        gameState.status = "final_victory";
       }
       return;
     }
     if (isPointInButton(pos.x, pos.y, restartButton)) {
       startLevel(gameState.level, "playing", gameState.level === 1);
+    }
+    return;
+  }
+
+  if (gameState.status === "final_victory") {
+    for (const btn of levelSelectButtons) {
+      if (isPointInButton(pos.x, pos.y, btn)) {
+        startLevel(btn.level, "intro", false);
+        return;
+      }
+    }
+    if (isPointInButton(pos.x, pos.y, restartButton)) {
+      startLevel(1, "playing", true);
     }
     return;
   }
@@ -1008,6 +1151,26 @@ canvas.addEventListener("click", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
 
+  if (e.key.toLowerCase() === "m") {
+    toggleMute();
+    return;
+  }
+
+  if (
+    (gameState.status === "playing" || gameState.status === "paused") &&
+    (e.key.toLowerCase() === "p" || e.key === "Escape")
+  ) {
+    togglePause();
+    return;
+  }
+
+  if (gameState.status === "paused") {
+    if (e.key.toLowerCase() === "r") {
+      startLevel(gameState.level, "playing", gameState.level === 1);
+    }
+    return;
+  }
+
   if (gameState.status === "intro") {
     if (e.key === "Enter" || e.key === " ") {
       if (e.key === " ") e.preventDefault();
@@ -1027,7 +1190,7 @@ window.addEventListener("keydown", (e) => {
       } else if (gameState.level === 4) {
         startLevel(5, "intro", false);
       } else {
-        gameState.status = "level3_ready";
+        gameState.status = "final_victory";
       }
     } else if (e.key.toLowerCase() === "r") {
       startLevel(gameState.level, "playing", gameState.level === 1);
@@ -1035,9 +1198,13 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (gameState.status === "gameover" || gameState.status === "level3_ready") {
+  if (
+    gameState.status === "gameover" ||
+    gameState.status === "level3_ready" ||
+    gameState.status === "final_victory"
+  ) {
     if (e.key.toLowerCase() === "r" || e.key === "Enter") {
-      if (gameState.status === "level3_ready") {
+      if (gameState.status === "level3_ready" || gameState.status === "final_victory") {
         startLevel(1, "playing", true);
       } else {
         startLevel(gameState.level, "playing", gameState.level === 1);
@@ -1215,6 +1382,8 @@ function update(deltaTime) {
   }
 
   gameState.timeRemaining = Math.max(0, gameState.timeRemaining - deltaTime);
+  gameStats.totalPlayTime += deltaTime;
+  updateBackgroundMusic(deltaTime);
   if (gameState.timeRemaining <= 0) {
     gameState.status = "gameover";
     gameState.gameOverReason = "Time Expired!";
@@ -1564,6 +1733,10 @@ function activateShard(shardId) {
   const timing = evaluateTiming();
   timingMeter.lastRating = timing;
   timingMeter.ratingTimer = 1.25;
+
+  if (timing === "PERFECT") gameStats.perfectHits += 1;
+  else if (timing === "GOOD") gameStats.goodHits += 1;
+  else gameStats.missHits += 1;
 
   if (LEVEL_CONFIGS[gameState.level]?.dualLane) {
     activateDualTargetShard(shard, timing);
@@ -3010,7 +3183,37 @@ function drawHUD() {
   ctx.fillStyle = fbText;
   ctx.fillText(harmonicState.feedbackText, CENTER_X, 33);
 
+  // --- Top Margin Utility Buttons: Pause (P) & Sound Mute (M) ---
+  drawHudPillButton(
+    pauseButton,
+    gameState.status === "paused" ? "▶ Resume" : "❚❚ Pause",
+    "#8ce8ff"
+  );
+  drawHudPillButton(
+    muteButton,
+    audioState.muted ? "♪ MUTE" : "♪ SOUND",
+    audioState.muted ? "#ff9fb0" : "#f3cf72"
+  );
+
   ctx.restore();
+}
+
+function drawHudPillButton(btn, label, accentColor) {
+  ctx.fillStyle = btn.hovered
+    ? "rgba(218, 178, 72, 0.30)"
+    : "rgba(11, 9, 22, 0.82)";
+  ctx.strokeStyle = btn.hovered ? "#ffe58f" : accentColor;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(btn.x, btn.y, btn.width, btn.height, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = "bold 12px Georgia, serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#eef4fc";
+  ctx.fillText(label, btn.x + btn.width / 2, btn.y + btn.height / 2);
 }
 
 /**
@@ -3590,27 +3793,31 @@ function drawEndScreen() {
   if (gameState.status === "playing") return;
 
   const isIntro = gameState.status === "intro";
+  const isPaused = gameState.status === "paused";
   const isWin = gameState.status === "won";
   const isLevel3Ready = gameState.status === "level3_ready";
+  const isFinalVictory = gameState.status === "final_victory";
 
   ctx.save();
-  ctx.fillStyle = "rgba(5, 4, 12, 0.80)";
+  ctx.fillStyle = "rgba(5, 4, 12, 0.82)";
   ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-  const cardW = 540;
-  const cardH = isWin ? 330 : 290;
+  const cardW = isFinalVictory || isPaused ? 600 : 540;
+  const cardH = isFinalVictory ? 440 : isPaused ? 380 : isWin ? 330 : 290;
   const cardX = CENTER_X - cardW / 2;
   const cardY = CENTER_Y - cardH / 2;
 
-  ctx.shadowColor = isIntro || isWin || isLevel3Ready
+  ctx.shadowColor = isIntro || isWin || isLevel3Ready || isFinalVictory || isPaused
     ? "rgba(130, 232, 255, 0.55)"
     : "rgba(255, 92, 120, 0.5)";
   ctx.shadowBlur = 28;
   ctx.fillStyle = "rgba(14, 11, 28, 0.96)";
   ctx.strokeStyle = isIntro
     ? "#5ee6d0"
-    : isWin || isLevel3Ready
+    : isWin || isLevel3Ready || isFinalVictory
     ? "#f3cf72"
+    : isPaused
+    ? "#8ce8ff"
     : "#ff6b86";
   ctx.lineWidth = 3;
 
@@ -3622,6 +3829,101 @@ function drawEndScreen() {
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+
+  if (isPaused) {
+    ctx.font = "bold 32px Georgia, serif";
+    ctx.fillStyle = "#8ce8ff";
+    ctx.fillText("GAME PAUSED", CENTER_X, cardY + 50);
+
+    ctx.font = "16px Georgia, serif";
+    ctx.fillStyle = "#d9c8ff";
+    ctx.fillText(
+      `Level ${gameState.level}: ${(LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1]).name}`,
+      CENTER_X,
+      cardY + 90
+    );
+
+    ctx.font = "14px Georgia, serif";
+    ctx.fillStyle = "#f4dfac";
+    ctx.fillText("Select Level:", CENTER_X, cardY + 118);
+    drawLevelSelectRow(cardY + 134);
+
+    drawModalButton(nextLevelButton, "Resume (P)", "#8ce8ff");
+    drawModalButton(restartButton, `Restart Level ${gameState.level} (R)`, "#f3cf72");
+
+    ctx.font = "13px Georgia, serif";
+    ctx.fillStyle = "rgba(216, 226, 248, 0.72)";
+    ctx.fillText("P / Esc: Resume  •  M: Sound  •  R: Restart", CENTER_X, cardY + cardH - 22);
+    ctx.restore();
+    return;
+  }
+
+  if (isFinalVictory) {
+    // Celebratory floating stars around the victory card
+    for (let i = 0; i < 8; i++) {
+      const angle = gameState.elapsedTime * 0.7 + (i * Math.PI) / 4;
+      const sx = CENTER_X + Math.cos(angle) * (cardW * 0.56);
+      const sy = CENTER_Y + Math.sin(angle) * (cardH * 0.54);
+      ctx.font = "18px Georgia, serif";
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255, 229, 143, 0.85)" : "rgba(140, 232, 255, 0.85)";
+      ctx.fillText(i % 2 === 0 ? "✦" : "♪", sx, sy);
+    }
+
+    ctx.font = "bold 36px Georgia, serif";
+    ctx.fillStyle = "#ffe58f";
+    ctx.fillText("CARILLON MASTER!", CENTER_X, cardY + 50);
+
+    ctx.font = "17px Georgia, serif";
+    ctx.fillStyle = "#8ce8ff";
+    ctx.fillText(
+      "All 5 Sacred Trials Completed in Perfect Harmony!",
+      CENTER_X,
+      cardY + 90
+    );
+
+    // Completed Levels Badges (1-5)
+    const levelsText = [1, 2, 3, 4, 5]
+      .map((l) => `✓ L${l}: ${LEVEL_CONFIGS[l].name.split(" ")[0]}`)
+      .join("   ");
+    ctx.font = "bold 13px Georgia, serif";
+    ctx.fillStyle = "#8cffd6";
+    ctx.fillText(levelsText, CENTER_X, cardY + 126);
+
+    // Final Score & Game Statistics
+    ctx.font = "bold 17px Georgia, serif";
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(
+      `Final Score: ${gameState.score}   |   Time Played: ${formatTime(Math.round(gameStats.totalPlayTime))}`,
+      CENTER_X,
+      cardY + 162
+    );
+
+    ctx.font = "15px Georgia, serif";
+    ctx.fillStyle = "#d9c8ff";
+    ctx.fillText(
+      `PERFECT: ${gameStats.perfectHits}   •   GOOD: ${gameStats.goodHits}   •   MISS: ${gameStats.missHits}`,
+      CENTER_X,
+      cardY + 194
+    );
+
+    ctx.font = "14px Georgia, serif";
+    ctx.fillStyle = "#f4dfac";
+    ctx.fillText("Replay Any Level:", CENTER_X, cardY + 234);
+    drawLevelSelectRow(cardY + 250);
+
+    drawModalButton(restartButton, "Replay Full Game (Level 1)", "#8ce8ff");
+
+    // Credits
+    ctx.font = "12px Georgia, serif";
+    ctx.fillStyle = "rgba(216, 226, 248, 0.78)";
+    ctx.fillText(
+      "Credits: Symmetry-Shard Carillon — Built with HTML5 Canvas, Vanilla JS & Web Audio API",
+      CENTER_X,
+      cardY + cardH - 22
+    );
+    ctx.restore();
+    return;
+  }
 
   if (isIntro) {
     const cfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[2];
@@ -3721,7 +4023,7 @@ function drawEndScreen() {
         ? "Next Level (Level 4)"
         : gameState.level === 4
         ? "Next Level (Level 5)"
-        : "Next Level (Prepare Final Gate)",
+        : "Claim Victory (Finale)",
       "#f3cf72"
     );
     drawModalButton(restartButton, `Restart Level ${gameState.level}`, "#8ce8ff");
@@ -3738,6 +4040,14 @@ function drawEndScreen() {
   }
 
   ctx.restore();
+}
+
+function drawLevelSelectRow(overrideY = null) {
+  for (const btn of levelSelectButtons) {
+    if (overrideY !== null) btn.y = overrideY;
+    else btn.y = CENTER_Y - 12;
+    drawModalButton(btn, `L${btn.level}`, "#c39eff");
+  }
 }
 
 function drawModalButton(btn, label, accentColor) {
