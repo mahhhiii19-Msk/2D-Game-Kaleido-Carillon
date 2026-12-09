@@ -710,6 +710,11 @@ const keys = {
   right: false,
 };
 
+const balanceKeys = {
+  left: false,
+  right: false,
+};
+
 function handleKeyChange(event, isPressed) {
   const key = event.key.toLowerCase();
   if (event.key === "ArrowUp" || key === "w") {
@@ -724,6 +729,10 @@ function handleKeyChange(event, isPressed) {
   } else if (event.key === "ArrowRight" || key === "d") {
     keys.right = isPressed;
     if (event.key === "ArrowRight") event.preventDefault();
+  } else if (key === "z" || key === "," || key === "[") {
+    balanceKeys.left = isPressed;
+  } else if (key === "c" || key === "." || key === "]") {
+    balanceKeys.right = isPressed;
   }
 }
 
@@ -734,6 +743,8 @@ window.addEventListener("blur", () => {
   keys.down = false;
   keys.left = false;
   keys.right = false;
+  balanceKeys.left = false;
+  balanceKeys.right = false;
 });
 
 // --- 3c. Mouse & Keyboard Shard Interaction (Phase 4) -----------------------
@@ -1164,44 +1175,59 @@ function updateCrystalPayload(deltaTime) {
   crystalPayload.rotation += deltaTime * 1.5;
   crystalPayload.floatOffset = Math.sin(gameState.elapsedTime * 3.0) * 4;
 
-  // Stability changes fairly based on driving smoothness
-  const sharpHighSpeedTurn = (keys.left || keys.right) && Math.abs(player.speed) > 250;
-  if (sharpHighSpeedTurn) {
-    crystalPayload.stability = Math.max(0, crystalPayload.stability - 14 * deltaTime);
-    crystalPayload.tilt = Math.max(-1, Math.min(1, (keys.left ? -1 : 1) * 0.65));
+  // Beam balancing physics (Phase 16)
+  const speedRatio = Math.abs(player.speed) / player.maxSpeed;
+  const turnForce = (keys.left ? 1 : keys.right ? -1 : 0) * speedRatio * 0.65;
+  const ambientSway = Math.sin(gameState.elapsedTime * 1.6) * 0.22;
+  const playerBalanceInput = (balanceKeys.right ? 1.45 : 0) - (balanceKeys.left ? 1.45 : 0);
+
+  crystalPayload.tilt += (turnForce + ambientSway + playerBalanceInput) * deltaTime;
+  crystalPayload.tilt = Math.max(-1, Math.min(1, crystalPayload.tilt));
+
+  const absTilt = Math.abs(crystalPayload.tilt);
+  if (absTilt <= 0.55) {
+    crystalPayload.stability = Math.min(100, crystalPayload.stability + 10 * deltaTime);
+  } else if (absTilt <= 0.8) {
+    crystalPayload.stability = Math.max(0, crystalPayload.stability - 10 * deltaTime);
   } else {
-    crystalPayload.stability = Math.min(100, crystalPayload.stability + 6 * deltaTime);
-    crystalPayload.tilt *= Math.max(0, 1 - deltaTime * 4);
+    crystalPayload.stability = Math.max(0, crystalPayload.stability - 24 * deltaTime);
   }
 
-  crystalPayload.status = crystalPayload.stability >= 60
+  crystalPayload.status = absTilt <= 0.55 && crystalPayload.stability >= 60
     ? "STABLE"
-    : crystalPayload.stability >= 25
+    : absTilt <= 0.8 && crystalPayload.stability >= 25
     ? "WOBBLING"
     : "CRITICAL";
 
-  // Check next checkpoint
+  // Check next checkpoint (must not be CRITICAL to secure balancing section)
   const nextCpIdx = (crystalPayload.checkpointIndex + 1) % PAYLOAD_CHECKPOINT_ANGLES.length;
   if (nextCpIdx > crystalPayload.checkpointIndex) {
     const cpAngle = PAYLOAD_CHECKPOINT_ANGLES[nextCpIdx];
     const cpX = CENTER_X + Math.cos(cpAngle) * TRACK_MID_RADIUS;
     const cpY = CENTER_Y + Math.sin(cpAngle) * TRACK_MID_RADIUS;
     if (Math.hypot(player.x - cpX, player.y - cpY) < 48) {
-      crystalPayload.checkpointIndex = nextCpIdx;
-      crystalPayload.checkpointX = cpX;
-      crystalPayload.checkpointY = cpY;
-      crystalPayload.checkpointAngle = cpAngle + Math.PI / 2;
-      gameState.score += 75;
-      playGateStateSound("CHARGING");
-      harmonicState.feedbackText = `Checkpoint #${nextCpIdx} Reached! Crystal Secured (+75)`;
-      harmonicState.feedbackType = "success";
-      harmonicState.feedbackTimer = 1.8;
+      if (crystalPayload.status === "CRITICAL") {
+        harmonicState.feedbackText = "Stabilize Beam (Z/C) to Secure Checkpoint!";
+        harmonicState.feedbackType = "error";
+        harmonicState.feedbackTimer = 1.4;
+      } else {
+        crystalPayload.checkpointIndex = nextCpIdx;
+        crystalPayload.checkpointX = cpX;
+        crystalPayload.checkpointY = cpY;
+        crystalPayload.checkpointAngle = cpAngle + Math.PI / 2;
+        gameState.score += crystalPayload.status === "STABLE" ? 100 : 75;
+        playGateStateSound("CHARGING");
+        harmonicState.feedbackText = `Balanced Checkpoint #${nextCpIdx} Reached!`;
+        harmonicState.feedbackType = "success";
+        harmonicState.feedbackTimer = 1.8;
+      }
     }
   }
 
-  // Fair penalty if crystal becomes completely unstable
+  // Fair recovery if balance/stability is lost
   if (crystalPayload.stability <= 0) {
-    crystalPayload.stability = 75;
+    crystalPayload.stability = 80;
+    crystalPayload.tilt = 0;
     crystalPayload.status = "STABLE";
     player.speed = 0;
     player.x = crystalPayload.checkpointX;
@@ -1383,6 +1409,15 @@ function checkLevel1Completion() {
     player.y < CENTER_Y &&
     Math.abs(player.x - CENTER_X) < 22
   ) {
+    if (
+      LEVEL_CONFIGS[gameState.level]?.hasCrystalPayload &&
+      crystalPayload.status === "CRITICAL"
+    ) {
+      harmonicState.feedbackText = "Balance the Crystal Beam (Z/C) to Finish!";
+      harmonicState.feedbackType = "error";
+      harmonicState.feedbackTimer = 1.4;
+      return;
+    }
     const timeBonus = Math.round(gameState.timeRemaining * 10);
     gameState.score += 500 + timeBonus;
     if (!gameState.completedLevels.includes(gameState.level)) {
