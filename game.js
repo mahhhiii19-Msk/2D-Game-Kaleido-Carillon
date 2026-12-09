@@ -131,6 +131,15 @@ const dualLaneState = {
   outerNodeAngle: Math.PI / 2,
 };
 
+// --- 3g. Misaligned Symmetry Axes State (Phase 12, visual-only) -----------
+const symmetryAxes = {
+  innerAxisAngle: -Math.PI / 2,
+  outerAxisAngle: -Math.PI / 2 + 0.32,
+  deltaDeg: 18,
+  isMisaligned: true,
+  misalignThresholdDeg: 10,
+};
+
 const gameState = {
   title: "SYMMETRY-SHARD CARILLON",
   level: 1,
@@ -624,6 +633,11 @@ function startLevel(levelNum, initialStatus = "playing", resetScore = false) {
   dualLaneState.activeLane = 1;
   dualLaneState.laneSwitchTarget = null;
 
+  symmetryAxes.innerAxisAngle = -Math.PI / 2;
+  symmetryAxes.outerAxisAngle = -Math.PI / 2 + 0.32;
+  symmetryAxes.deltaDeg = 18;
+  symmetryAxes.isMisaligned = true;
+
   obstacles = createObstacles();
   updateObstacles(0);
 
@@ -942,8 +956,28 @@ function update(deltaTime) {
   checkObstacleCollisions();
   updateShards(deltaTime);
   updateTimingMeter(deltaTime);
+  updateSymmetryAxes(deltaTime);
   updateAcousticGate(deltaTime);
   checkLevel1Completion();
+}
+
+/**
+ * Updates the rotating and shifting symmetry axes for Level 3 (visual-only).
+ */
+function updateSymmetryAxes(deltaTime) {
+  if (!LEVEL_CONFIGS[gameState.level]?.dualLane) return;
+
+  symmetryAxes.innerAxisAngle += 0.16 * deltaTime;
+  const shift = 0.28 + 0.18 * Math.sin(gameState.elapsedTime * 1.1);
+  symmetryAxes.outerAxisAngle = symmetryAxes.innerAxisAngle + shift;
+
+  // Shortest angular difference in degrees
+  const diffRad = Math.atan2(
+    Math.sin(symmetryAxes.outerAxisAngle - symmetryAxes.innerAxisAngle),
+    Math.cos(symmetryAxes.outerAxisAngle - symmetryAxes.innerAxisAngle)
+  );
+  symmetryAxes.deltaDeg = Math.round(Math.abs(diffRad) * (180 / Math.PI));
+  symmetryAxes.isMisaligned = symmetryAxes.deltaDeg > symmetryAxes.misalignThresholdDeg;
 }
 
 /**
@@ -1616,6 +1650,129 @@ function drawRacingTrack() {
 }
 
 /**
+ * Draws the Phase 12 visual-only Misaligned Symmetry Axes across the Level 3
+ * dual-lane track, with distinct lane axis markers, rotating stained-glass
+ * decorations, and a misalignment warning arc.
+ */
+function drawSymmetryAxes() {
+  if (!LEVEL_CONFIGS[gameState.level]?.dualLane) return;
+
+  const innerA = symmetryAxes.innerAxisAngle;
+  const outerA = symmetryAxes.outerAxisAngle;
+  const dividerR = dualLaneState.dividerRadius;
+  const warnPulse = 0.65 + 0.35 * Math.sin(gameState.elapsedTime * 5.0);
+
+  ctx.save();
+
+  // 1. Rotating & shifting stained-glass symmetry diamonds along the divider ring
+  for (let i = 0; i < 6; i++) {
+    const a = innerA + (i * Math.PI) / 3;
+    const dx = CENTER_X + Math.cos(a) * dividerR;
+    const dy = CENTER_Y + Math.sin(a) * dividerR;
+    ctx.save();
+    ctx.translate(dx, dy);
+    ctx.rotate(a + (outerA - innerA));
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(6, 0);
+    ctx.lineTo(0, 8);
+    ctx.lineTo(-6, 0);
+    ctx.closePath();
+    ctx.fillStyle = i % 2 === 0
+      ? "rgba(140, 232, 255, 0.45)"
+      : "rgba(245, 207, 112, 0.45)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. Misalignment arc wedge between Inner & Outer axes on both poles
+  [0, Math.PI].forEach((poleOffset) => {
+    const a1 = innerA + poleOffset;
+    const a2 = outerA + poleOffset;
+
+    ctx.beginPath();
+    ctx.arc(CENTER_X, CENTER_Y, dividerR, a1, a2, false);
+    ctx.strokeStyle = symmetryAxes.isMisaligned
+      ? `rgba(255, 110, 138, ${0.85 * warnPulse})`
+      : "rgba(140, 232, 255, 0.7)";
+    ctx.lineWidth = 5;
+    ctx.stroke();
+  });
+
+  // 3. Inner Lane Symmetry Axis (Cyan dashed axis + diamond markers)
+  [0, Math.PI].forEach((poleOffset) => {
+    const a = innerA + poleOffset;
+    const x1 = CENTER_X + Math.cos(a) * (TRACK_INNER_RADIUS + 4);
+    const y1 = CENTER_Y + Math.sin(a) * (TRACK_INNER_RADIUS + 4);
+    const x2 = CENTER_X + Math.cos(a) * (dividerR - 2);
+    const y2 = CENTER_Y + Math.sin(a) * (dividerR - 2);
+
+    ctx.save();
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = "rgba(130, 228, 255, 0.9)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner axis diamond marker
+    const mx = CENTER_X + Math.cos(a) * dualLaneState.innerLaneRadius;
+    const my = CENTER_Y + Math.sin(a) * dualLaneState.innerLaneRadius;
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(a);
+    ctx.fillStyle = "#8ce8ff";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(7, 0);
+    ctx.lineTo(0, 7);
+    ctx.lineTo(-7, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  // 4. Outer Lane Symmetry Axis (Gold/Rose solid axis + star/circle markers)
+  [0, Math.PI].forEach((poleOffset) => {
+    const a = outerA + poleOffset;
+    const x1 = CENTER_X + Math.cos(a) * (dividerR + 2);
+    const y1 = CENTER_Y + Math.sin(a) * (dividerR + 2);
+    const x2 = CENTER_X + Math.cos(a) * (TRACK_OUTER_RADIUS - 4);
+    const y2 = CENTER_Y + Math.sin(a) * (TRACK_OUTER_RADIUS - 4);
+
+    ctx.strokeStyle = symmetryAxes.isMisaligned
+      ? `rgba(255, 192, 102, ${0.95 * warnPulse})`
+      : "rgba(243, 207, 114, 0.9)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    // Outer axis circular ring marker
+    const mx = CENTER_X + Math.cos(a) * dualLaneState.outerLaneRadius;
+    const my = CENTER_Y + Math.sin(a) * dualLaneState.outerLaneRadius;
+    ctx.beginPath();
+    ctx.arc(mx, my, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = symmetryAxes.isMisaligned ? "#ff9fb0" : "#f5cf70";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  ctx.restore();
+}
+
+/**
  * Draws glowing interactive symmetry shards arranged symmetrically around the track.
  */
 function drawSymmetryShards() {
@@ -2046,8 +2203,9 @@ function drawPlayerCar() {
 function drawHUD() {
   ctx.save();
 
-  // --- Left HUD Panel: Game Title & Level ---
-  drawHudPanel(22, 20, 326, 76);
+  // --- Left HUD Panel: Game Title, Level & Symmetry Axis (Level 3) ---
+  const levelCfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
+  drawHudPanel(22, 20, 326, levelCfg.dualLane ? 108 : 76);
 
   ctx.fillStyle = "#f4dfac";
   ctx.font = "bold 18px Georgia, serif";
@@ -2057,11 +2215,26 @@ function drawHUD() {
 
   ctx.fillStyle = "#8ce8ff";
   ctx.font = "bold 14px Georgia, serif";
-  const levelCfg = LEVEL_CONFIGS[gameState.level] || LEVEL_CONFIGS[1];
   const levelLabel = gameState.level >= 2
     ? `Level: ${gameState.level} — ${levelCfg.name}`
     : `Level: ${gameState.level}`;
   ctx.fillText(levelLabel, 40, 72);
+
+  if (levelCfg.dualLane) {
+    const activeAxisLabel = dualLaneState.activeLane === 0 ? "INNER" : "OUTER";
+    ctx.font = "bold 13px Georgia, serif";
+    ctx.fillStyle = "#d9c8ff";
+    ctx.fillText(`Axis: ${activeAxisLabel} (Δ${symmetryAxes.deltaDeg}°)`, 40, 102);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = symmetryAxes.isMisaligned ? "#ff9fb0" : "#8ce8ff";
+    ctx.fillText(
+      symmetryAxes.isMisaligned ? "⚠ AXES MISALIGNED" : "✓ AXES ALIGNED",
+      330,
+      102
+    );
+    ctx.textAlign = "left";
+  }
 
   // --- Right HUD Panel: Score, Timer, Lives, Speed & Gate Progress ---
   drawHudPanel(LOGICAL_WIDTH - 328, 20, 306, 122);
@@ -2729,6 +2902,7 @@ function render() {
   drawParticles();
   drawMusicalDecorations();
   drawRacingTrack();
+  drawSymmetryAxes();
   drawFinishLine();
   drawAcousticGate();
   drawObstacles();
