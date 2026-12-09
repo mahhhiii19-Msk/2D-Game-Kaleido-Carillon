@@ -140,6 +140,28 @@ const symmetryAxes = {
   misalignThresholdDeg: 10,
 };
 
+// --- 3h. Dual-Target Mechanic State (Phase 13, Level 3) ---------------------
+const dualTargetState = {
+  inner: {
+    lane: 0,
+    label: "INNER",
+    sequence: [],
+    noteSequence: [],
+    progress: 0,
+    completed: false,
+    glow: 0,
+  },
+  outer: {
+    lane: 1,
+    label: "OUTER",
+    sequence: [],
+    noteSequence: [],
+    progress: 0,
+    completed: false,
+    glow: 0,
+  },
+};
+
 const gameState = {
   title: "SYMMETRY-SHARD CARILLON",
   level: 1,
@@ -512,6 +534,33 @@ function generateHarmonicSequence() {
   harmonicState.progress = 0;
   for (const s of shards) {
     s.matched = false;
+  }
+
+  // Generate two independent 2-note targets for Level 3 dual-lane mode
+  if (cfg.dualLane) {
+    const dualPool = shards.map((s) => s.id);
+    const pickTwo = () => {
+      const pair = [];
+      for (let i = 0; i < 2; i++) {
+        const idx = Math.floor(Math.random() * dualPool.length);
+        pair.push(dualPool.splice(idx, 1)[0]);
+      }
+      return pair;
+    };
+    const innerSeq = pickTwo();
+    const outerSeq = pickTwo();
+
+    dualTargetState.inner.sequence = innerSeq;
+    dualTargetState.inner.noteSequence = innerSeq.map((id) => shards[id - 1].note);
+    dualTargetState.inner.progress = 0;
+    dualTargetState.inner.completed = false;
+    dualTargetState.inner.glow = 0;
+
+    dualTargetState.outer.sequence = outerSeq;
+    dualTargetState.outer.noteSequence = outerSeq.map((id) => shards[id - 1].note);
+    dualTargetState.outer.progress = 0;
+    dualTargetState.outer.completed = false;
+    dualTargetState.outer.glow = 0;
   }
 }
 
@@ -1133,6 +1182,13 @@ function updateShards(deltaTime) {
       noteRipples.splice(i, 1);
     }
   }
+
+  if (dualTargetState.inner.glow > 0) {
+    dualTargetState.inner.glow = Math.max(0, dualTargetState.inner.glow - deltaTime * 1.5);
+  }
+  if (dualTargetState.outer.glow > 0) {
+    dualTargetState.outer.glow = Math.max(0, dualTargetState.outer.glow - deltaTime * 1.5);
+  }
 }
 
 /**
@@ -1146,6 +1202,11 @@ function activateShard(shardId) {
   const timing = evaluateTiming();
   timingMeter.lastRating = timing;
   timingMeter.ratingTimer = 1.25;
+
+  if (LEVEL_CONFIGS[gameState.level]?.dualLane) {
+    activateDualTargetShard(shard, timing);
+    return;
+  }
 
   if (timing === "MISS") {
     shard.errorFlash = 1;
@@ -1254,6 +1315,135 @@ function activateShard(shardId) {
     }
     harmonicState.feedbackType = "error";
     harmonicState.feedbackTimer = 2.0;
+  }
+}
+
+/**
+ * Handles Level 3 dual-target shard activation for the active lane (INNER or OUTER).
+ */
+function activateDualTargetShard(shard, timing) {
+  const isInner = dualLaneState.activeLane === 0;
+  const target = isInner ? dualTargetState.inner : dualTargetState.outer;
+  const other = isInner ? dualTargetState.outer : dualTargetState.inner;
+
+  if (target.completed) {
+    harmonicState.feedbackText = `${target.label} Target Done! Switch to ${other.label} Lane (Q)`;
+    harmonicState.feedbackType = "info";
+    harmonicState.feedbackTimer = 1.6;
+    return;
+  }
+
+  if (timing === "MISS") {
+    shard.errorFlash = 1;
+    playShardTone(shard.frequency, true);
+    noteRipples.push({
+      x: shard.x,
+      y: shard.y,
+      label: "MISS",
+      isError: true,
+      age: 0,
+      duration: 0.8,
+    });
+    target.progress = 0;
+    updateDualGateCharge(false);
+    harmonicState.feedbackText = `MISS! ${target.label} Target Reset`;
+    harmonicState.feedbackType = "error";
+    harmonicState.feedbackTimer = 1.8;
+    return;
+  }
+
+  const expectedNote = target.noteSequence[target.progress];
+  if (shard.note === expectedNote) {
+    shard.activationGlow = 1;
+    target.glow = 1;
+    target.progress += 1;
+    const timingBonus = timing === "PERFECT" ? 50 : 0;
+    gameState.score += 100 + timingBonus;
+
+    playShardTone(shard.frequency, false);
+    noteRipples.push({
+      x: shard.x,
+      y: shard.y,
+      label: timing === "PERFECT" ? `${shard.note} ★ PERFECT` : `${shard.note} GOOD`,
+      isError: false,
+      age: 0,
+      duration: 0.85,
+    });
+
+    if (target.progress >= target.noteSequence.length) {
+      target.completed = true;
+      gameState.score += 150;
+      playSequenceCompleteChime(target.noteSequence);
+
+      if (dualTargetState.inner.completed && dualTargetState.outer.completed) {
+        gameState.score += 250;
+        if (!acousticGate.unlocked) {
+          acousticGate.unlocked = true;
+          acousticGate.targetCharge = 1;
+          acousticGate.state = "UNLOCKED";
+          acousticGate.surgeFlash = 1;
+          playGateStateSound("UNLOCKED");
+        }
+        harmonicState.feedbackText = "BOTH TARGETS COMPLETE! Gate UNLOCKED!";
+      } else {
+        updateDualGateCharge(timing === "PERFECT");
+        harmonicState.feedbackText = `${target.label} Target Complete! Finish ${other.label} Target!`;
+      }
+      harmonicState.feedbackType = "success";
+      harmonicState.feedbackTimer = 2.4;
+    } else {
+      updateDualGateCharge(timing === "PERFECT");
+      harmonicState.feedbackText = `${timing}! ${target.label} Note ${shard.note} (${target.progress}/${target.noteSequence.length})`;
+      harmonicState.feedbackType = "success";
+      harmonicState.feedbackTimer = 1.6;
+    }
+  } else {
+    shard.errorFlash = 1;
+    playShardTone(shard.frequency, true);
+    noteRipples.push({
+      x: shard.x,
+      y: shard.y,
+      label: `${shard.note} ✕`,
+      isError: true,
+      age: 0,
+      duration: 0.75,
+    });
+    target.progress = 0;
+    updateDualGateCharge(false);
+    gameState.lives = Math.max(0, gameState.lives - 1);
+    if (gameState.lives <= 0) {
+      gameState.status = "gameover";
+      gameState.gameOverReason = "Out of Lives!";
+      harmonicState.feedbackText = "Harmony Shattered!";
+    } else {
+      harmonicState.feedbackText = `Wrong Note ${shard.note} (Need ${expectedNote})! ${target.label} Reset`;
+    }
+    harmonicState.feedbackType = "error";
+    harmonicState.feedbackTimer = 2.0;
+  }
+}
+
+function updateDualGateCharge(isPerfect) {
+  if (acousticGate.unlocked) return;
+  const totalSteps =
+    dualTargetState.inner.noteSequence.length +
+    dualTargetState.outer.noteSequence.length;
+  const doneSteps =
+    dualTargetState.inner.progress + dualTargetState.outer.progress;
+  const ratio = totalSteps > 0 ? doneSteps / totalSteps : 0;
+
+  if (ratio > 0) {
+    const prevState = acousticGate.state;
+    acousticGate.state = "CHARGING";
+    acousticGate.targetCharge = ratio;
+    acousticGate.surgeFlash = isPerfect ? 1 : 0.4;
+    if (prevState !== "CHARGING") {
+      playGateStateSound("CHARGING");
+    }
+  } else if (acousticGate.state !== "LOCKED") {
+    acousticGate.state = "LOCKED";
+    acousticGate.targetCharge = 0;
+    playGateStateSound("LOCKED");
   }
 }
 
@@ -1776,7 +1966,13 @@ function drawSymmetryAxes() {
  * Draws glowing interactive symmetry shards arranged symmetrically around the track.
  */
 function drawSymmetryShards() {
-  const nextExpectedId = harmonicState.sequence[harmonicState.progress];
+  const isDual = Boolean(LEVEL_CONFIGS[gameState.level]?.dualLane);
+  const activeTarget = dualLaneState.activeLane === 0
+    ? dualTargetState.inner
+    : dualTargetState.outer;
+  const nextExpectedId = isDual
+    ? (activeTarget.completed ? -1 : activeTarget.sequence[activeTarget.progress])
+    : harmonicState.sequence[harmonicState.progress];
 
   for (const shard of shards) {
     const isNextTarget = shard.id === nextExpectedId;
@@ -2300,51 +2496,55 @@ function drawHUD() {
   ctx.roundRect(barX, barY, barW, barH, 4);
   ctx.stroke();
 
-  // --- Bottom-Left HUD Panel: 3-Note Musical Sequence & Progress ---
-  drawHudPanel(22, LOGICAL_HEIGHT - 108, 326, 88);
+  // --- Bottom-Left HUD Panel: Dual Targets (Level 3) or Musical Sequence (Levels 1-2) ---
+  if (levelCfg.dualLane) {
+    drawDualTargetsHUD();
+  } else {
+    drawHudPanel(22, LOGICAL_HEIGHT - 108, 326, 88);
 
-  ctx.fillStyle = "#f4dfac";
-  ctx.font = "bold 15px Georgia, serif";
-  ctx.textAlign = "left";
-  ctx.fillText("MUSICAL SEQUENCE", 40, LOGICAL_HEIGHT - 84);
+    ctx.fillStyle = "#f4dfac";
+    ctx.font = "bold 15px Georgia, serif";
+    ctx.textAlign = "left";
+    ctx.fillText("MUSICAL SEQUENCE", 40, LOGICAL_HEIGHT - 84);
 
-  ctx.fillStyle = "#c39eff";
-  ctx.textAlign = "right";
-  ctx.fillText(`Notes: ${harmonicState.progress} / ${harmonicState.noteSequence.length}`, 330, LOGICAL_HEIGHT - 84);
+    ctx.fillStyle = "#c39eff";
+    ctx.textAlign = "right";
+    ctx.fillText(`Notes: ${harmonicState.progress} / ${harmonicState.noteSequence.length}`, 330, LOGICAL_HEIGHT - 84);
 
-  // Draw the 3 or 4 required note slots dynamically
-  const slotCount = harmonicState.noteSequence.length;
-  const slotW = slotCount >= 4 ? 66 : 82;
-  const slotStep = slotCount >= 4 ? 73 : 96;
-  for (let i = 0; i < slotCount; i++) {
-    const slotX = 40 + i * slotStep;
-    const slotY = LOGICAL_HEIGHT - 64;
-    const shardId = harmonicState.sequence[i];
-    const noteName = harmonicState.noteSequence[i];
-    const isCompleted = i < harmonicState.progress;
-    const isCurrent = i === harmonicState.progress;
+    // Draw the 3 or 4 required note slots dynamically
+    const slotCount = harmonicState.noteSequence.length;
+    const slotW = slotCount >= 4 ? 66 : 82;
+    const slotStep = slotCount >= 4 ? 73 : 96;
+    for (let i = 0; i < slotCount; i++) {
+      const slotX = 40 + i * slotStep;
+      const slotY = LOGICAL_HEIGHT - 64;
+      const shardId = harmonicState.sequence[i];
+      const noteName = harmonicState.noteSequence[i];
+      const isCompleted = i < harmonicState.progress;
+      const isCurrent = i === harmonicState.progress;
 
-    ctx.fillStyle = isCompleted
-      ? "rgba(218, 178, 72, 0.30)"
-      : isCurrent
-      ? "rgba(130, 224, 255, 0.22)"
-      : "rgba(22, 18, 40, 0.75)";
-    ctx.strokeStyle = isCompleted
-      ? "#f5cf70"
-      : isCurrent
-      ? "#8ce8ff"
-      : "rgba(180, 160, 220, 0.35)";
-    ctx.lineWidth = isCurrent ? 2 : 1.5;
+      ctx.fillStyle = isCompleted
+        ? "rgba(218, 178, 72, 0.30)"
+        : isCurrent
+        ? "rgba(130, 224, 255, 0.22)"
+        : "rgba(22, 18, 40, 0.75)";
+      ctx.strokeStyle = isCompleted
+        ? "#f5cf70"
+        : isCurrent
+        ? "#8ce8ff"
+        : "rgba(180, 160, 220, 0.35)";
+      ctx.lineWidth = isCurrent ? 2 : 1.5;
 
-    ctx.beginPath();
-    ctx.roundRect(slotX, slotY, slotW, 30, 6);
-    ctx.fill();
-    ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(slotX, slotY, slotW, 30, 6);
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.font = slotCount >= 4 ? "bold 13px Georgia, serif" : "bold 15px Georgia, serif";
-    ctx.textAlign = "center";
-    ctx.fillStyle = isCompleted ? "#ffe9a8" : isCurrent ? "#ffffff" : "#9aa8c7";
-    ctx.fillText(`${noteName}(#${shardId})`, slotX + slotW / 2, slotY + 15);
+      ctx.font = slotCount >= 4 ? "bold 13px Georgia, serif" : "bold 15px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = isCompleted ? "#ffe9a8" : isCurrent ? "#ffffff" : "#9aa8c7";
+      ctx.fillText(`${noteName}(#${shardId})`, slotX + slotW / 2, slotY + 15);
+    }
   }
 
   // --- Bottom-Right HUD Panel: Resonance Timing Meter (Phase 7) ---
@@ -2373,6 +2573,130 @@ function drawHUD() {
   ctx.textAlign = "center";
   ctx.fillStyle = fbText;
   ctx.fillText(harmonicState.feedbackText, CENTER_X, 33);
+
+  ctx.restore();
+}
+
+/**
+ * Draws the two distinct Phase 13 Dual Targets on the Level 3 Inner and Outer lanes.
+ */
+function drawDualTargets() {
+  if (!LEVEL_CONFIGS[gameState.level]?.dualLane) return;
+
+  const pulse = 1 + 0.08 * Math.sin(gameState.elapsedTime * 4);
+
+  // Inner Lane Target Beacon (Cyan Diamond at left pole of Inner Lane)
+  const innerX = CENTER_X - dualLaneState.innerLaneRadius;
+  const innerY = CENTER_Y;
+  const innerT = dualTargetState.inner;
+
+  ctx.save();
+  ctx.translate(innerX, innerY);
+  ctx.shadowColor = innerT.completed
+    ? "rgba(140, 255, 210, 0.95)"
+    : "rgba(110, 228, 255, 0.85)";
+  ctx.shadowBlur = 14 + innerT.glow * 14;
+
+  ctx.rotate(gameState.elapsedTime * 0.6);
+  ctx.beginPath();
+  ctx.moveTo(0, -14 * pulse);
+  ctx.lineTo(14 * pulse, 0);
+  ctx.lineTo(0, 14 * pulse);
+  ctx.lineTo(-14 * pulse, 0);
+  ctx.closePath();
+  ctx.fillStyle = innerT.completed ? "#8cffd6" : "#5ee6ff";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+
+  // Outer Lane Target Beacon (Gold/Amethyst Star-Ring at right pole of Outer Lane)
+  const outerX = CENTER_X + dualLaneState.outerLaneRadius;
+  const outerY = CENTER_Y;
+  const outerT = dualTargetState.outer;
+
+  ctx.save();
+  ctx.translate(outerX, outerY);
+  ctx.shadowColor = outerT.completed
+    ? "rgba(140, 255, 210, 0.95)"
+    : "rgba(245, 207, 112, 0.85)";
+  ctx.shadowBlur = 14 + outerT.glow * 14;
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 13 * pulse, 0, Math.PI * 2);
+  ctx.fillStyle = outerT.completed ? "rgba(140, 255, 210, 0.35)" : "rgba(186, 122, 255, 0.35)";
+  ctx.fill();
+  ctx.strokeStyle = outerT.completed ? "#8cffd6" : "#f5cf70";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 5, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws the Level 3 Dual Targets HUD panel showing independent progress for
+ * both the INNER and OUTER lane targets.
+ */
+function drawDualTargetsHUD() {
+  const panelX = 22;
+  const panelY = LOGICAL_HEIGHT - 126;
+  const panelW = 344;
+  const panelH = 106;
+  drawHudPanel(panelX, panelY, panelW, panelH);
+
+  ctx.save();
+  ctx.fillStyle = "#f4dfac";
+  ctx.font = "bold 14px Georgia, serif";
+  ctx.textAlign = "left";
+  ctx.fillText("DUAL TARGETS (Switch Lane: Q)", panelX + 18, panelY + 20);
+
+  [
+    { t: dualTargetState.inner, y: panelY + 48, accent: "#8ce8ff", active: dualLaneState.activeLane === 0 },
+    { t: dualTargetState.outer, y: panelY + 82, accent: "#f5cf70", active: dualLaneState.activeLane === 1 },
+  ].forEach(({ t, y, accent, active }) => {
+    ctx.font = "bold 13px Georgia, serif";
+    ctx.textAlign = "left";
+    ctx.fillStyle = active ? accent : "rgba(200, 210, 230, 0.65)";
+    ctx.fillText(`${active ? "▸ " : "  "}${t.label}:`, panelX + 14, y);
+
+    // 2 sequence slots for this target
+    for (let i = 0; i < t.noteSequence.length; i++) {
+      const slotX = panelX + 98 + i * 76;
+      const slotY = y - 13;
+      const isDone = t.completed || i < t.progress;
+      const isCur = !t.completed && i === t.progress;
+
+      ctx.fillStyle = isDone
+        ? "rgba(140, 255, 210, 0.22)"
+        : isCur && active
+        ? "rgba(130, 224, 255, 0.24)"
+        : "rgba(22, 18, 40, 0.78)";
+      ctx.strokeStyle = isDone ? "#8cffd6" : isCur && active ? accent : "rgba(180, 160, 220, 0.35)";
+      ctx.lineWidth = isCur && active ? 2 : 1.2;
+
+      ctx.beginPath();
+      ctx.roundRect(slotX, slotY, 68, 25, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = isDone ? "#b6ffe5" : "#ffffff";
+      ctx.fillText(`${t.noteSequence[i]}(#${t.sequence[i]})`, slotX + 34, y);
+    }
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = t.completed ? "#8cffd6" : accent;
+    ctx.fillText(
+      t.completed ? "✓ DONE" : `${t.progress}/${t.noteSequence.length}`,
+      panelX + panelW - 14,
+      y
+    );
+  });
 
   ctx.restore();
 }
@@ -2903,6 +3227,7 @@ function render() {
   drawMusicalDecorations();
   drawRacingTrack();
   drawSymmetryAxes();
+  drawDualTargets();
   drawFinishLine();
   drawAcousticGate();
   drawObstacles();
